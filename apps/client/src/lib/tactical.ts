@@ -53,10 +53,46 @@ const DOOR_STATE_LABELS: Record<DoorState, string> = {
 };
 
 export function formatUnitLabel(unit: string | null | undefined): string {
-  if (!unit || unit === "ft") return "см";
-  if (unit === "m") return "м";
+  if (!unit || unit === "ft" || unit === "m") return "м";
   if (unit === "sq") return "кл.";
   return unit;
+}
+
+/**
+ * Multiplier converting raw scene units into metric meters (5 ft = 1.5 m per cell).
+ */
+export function getUnitScaleToMeters(scene: Pick<Scene, "gridUnit"> | null | undefined): number {
+  if (!scene?.gridUnit || scene.gridUnit === "ft") return 0.3;
+  return 1;
+}
+
+/**
+ * Formats a numeric distance using Russian decimal comma without trailing .0.
+ */
+export function formatDistanceValue(value: number): string {
+  const rounded = Number(value.toFixed(1));
+  return String(rounded).replace(".", ",");
+}
+
+/**
+ * Formats raw scene distance units into the user-facing string (e.g. "7,5 м").
+ */
+export function formatSceneDistance(
+  rawUnits: number,
+  scene: Pick<Scene, "gridUnit"> | null | undefined
+): string {
+  const scaled = rawUnits * getUnitScaleToMeters(scene);
+  return `${formatDistanceValue(scaled)} ${formatUnitLabel(scene?.gridUnit)}`;
+}
+
+/**
+ * Formats just the scaled number in scene units (e.g. "4,5").
+ */
+export function formatSceneNumber(
+  rawUnits: number,
+  scene: Pick<Scene, "gridUnit"> | null | undefined
+): string {
+  return formatDistanceValue(rawUnits * getUnitScaleToMeters(scene));
 }
 
 export function getHealthStatusLabel(status: HealthStatus | null | undefined): string {
@@ -202,11 +238,12 @@ export function formatTokenHp(token: Token): TokenHpDisplay {
 }
 
 /**
- * Parses an action range string (e.g. "5 см", "80 см", "5 фт.", "25 ft", "касание") into scene units.
+ * Parses an action range string (e.g. "24 м", "1,5 м", "80 фт.", "касание") into raw scene units.
  */
 export function parseActionRangeUnits(
   rangeStr: string | undefined | null,
-  cellDistance = 5
+  cellDistance = 5,
+  gridUnit: string | null | undefined = "ft"
 ): number | null {
   if (!rangeStr) return cellDistance;
   const lower = rangeStr.trim().toLowerCase();
@@ -218,7 +255,16 @@ export function parseActionRangeUnits(
   const match = lower.match(/(\d+(?:[.,]\d+)?)/);
   if (!match) return null;
   const num = Number.parseFloat(match[1]!.replace(",", "."));
-  return Number.isFinite(num) ? num : null;
+  if (!Number.isFinite(num)) return null;
+  const isMeters = /\bм\.?$/.test(lower) || /\sм(?:\s|\b|$)/.test(lower) || /\dm/.test(lower);
+  const isFeetOrLegacyCm = lower.includes("фт") || lower.includes("ft") || lower.includes("см");
+  if (isMeters && (!gridUnit || gridUnit === "ft")) {
+    return Number((num / 0.3).toFixed(1));
+  }
+  if (isFeetOrLegacyCm && gridUnit === "m") {
+    return Number((num * 0.3).toFixed(1));
+  }
+  return num;
 }
 
 /**
@@ -541,7 +587,7 @@ export function evaluateCombatAction(params: {
   } = params;
 
   const costLabel = inferActionCostLabel(action);
-  const rangeUnits = parseActionRangeUnits(action.range, scene?.cellDistance ?? 5);
+  const rangeUnits = parseActionRangeUnits(action.range, scene?.cellDistance ?? 5, scene?.gridUnit ?? "ft");
 
   if (!heroToken || !scene) {
     return {
@@ -605,10 +651,9 @@ export function evaluateCombatAction(params: {
 
   const dist = measureDistanceBetweenPoints(heroToken, targetToken, scene, diagonalRule);
   if (rangeUnits !== null && dist > rangeUnits) {
-    const u = formatUnitLabel(scene.gridUnit);
     return {
       available: false,
-      reason: `До цели ${dist} ${u} · дальность ${rangeUnits} ${u}`,
+      reason: `До цели ${formatSceneDistance(dist, scene)} · дальность ${formatSceneDistance(rangeUnits, scene)}`,
       costLabel,
       distanceUnits: dist,
       rangeUnits,

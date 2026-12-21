@@ -12,7 +12,7 @@ import {
   type Wall,
 } from "@vtt/shared";
 
-export type DemoScenarioId = "explore" | "combat" | "dm";
+export type DemoScenarioId = "explore" | "combat" | "dm" | "opening";
 export type DemoCombatSubMode = "normal" | "reaction" | "hiddenTurn" | "groupRoute";
 export type DemoSquadPreset = "duo" | "solo" | "squad4";
 
@@ -66,6 +66,7 @@ const TORIN_PORTRAIT = "/portraits/torin.png";
 const VASILISA_PORTRAIT = "/portraits/vasilisa.png";
 const BRONESLAV_PORTRAIT = "/portraits/broneslav.png";
 const WOLF_PORTRAIT = "/portraits/wolf.png";
+const BANDIT_PORTRAIT = "/portraits/bandit.png";
 
 export interface DemoBundle {
   me: UserPublic;
@@ -281,8 +282,8 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: 6,
           damageFormula: "1d6+4",
           damageType: "колющий",
-          range: "80 см",
-          description: "Дальнобойная атака оружием (Действие). Выстрел без помехи до 80 см.",
+          range: "24 м",
+          description: "Дальнобойная атака оружием (Действие). Выстрел без помехи до 24 м.",
         },
         {
           id: "act_sword",
@@ -290,7 +291,7 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: 6,
           damageFormula: "1d6+4",
           damageType: "колющий",
-          range: "5 см",
+          range: "1,5 м",
           description: "Рукопашная атака (Действие).",
         },
         {
@@ -299,7 +300,7 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: null,
           damageFormula: "1d6",
           damageType: "доп. урон",
-          range: "90 см",
+          range: "27 м",
           description: "Бонусное действие: +1d6 урона по отмеченной цели.",
         },
       ],
@@ -311,11 +312,11 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           usesCurrent: 1,
           usesMax: 1,
           recharge: "short",
-          description: "Реакция: ответный выстрел или отход на 5 см, когда враг подходит.",
+          description: "Реакция: ответный выстрел или отход на 1,5 м, когда враг подходит.",
         },
       ],
       inventory: [
-        { id: "i_bow", name: "Короткий лук", quantity: 1, weight: 2, notes: "1d6+4 кол., 80/320 см", category: "weapon", equipped: true, attuned: false },
+        { id: "i_bow", name: "Короткий лук", quantity: 1, weight: 2, notes: "1d6+4 кол., 24/96 м", category: "weapon", equipped: true, attuned: false },
         { id: "i_potion", name: "Зелье лечения", quantity: 2, weight: 0.5, notes: "Действие/Бонус: 2d4+2 HP", category: "potion", equipped: false, attuned: false },
       ],
       vision: { range: 60, darkvision: 60, lightBright: 0, lightDim: 0 },
@@ -353,7 +354,7 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: 5,
           damageFormula: "1d8+3",
           damageType: "рубящий",
-          range: "5 см",
+          range: "1,5 м",
           description: "Рукопашная атака оружием (Действие).",
         },
         {
@@ -396,7 +397,7 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: null,
           damageFormula: "1d8",
           damageType: "излучение",
-          range: "60 см",
+          range: "18 м",
           description: "Действие: спасбросок ЛОВ СЛ 13.",
         },
       ],
@@ -430,7 +431,7 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: 5,
           damageFormula: "2d6+3",
           damageType: "дробящий",
-          range: "5 см",
+          range: "1,5 м",
           description: "Действие: тяжёлый удар.",
         },
       ],
@@ -463,7 +464,7 @@ function makeDemoActors(isDm: boolean, squad: DemoSquadPreset): Actor[] {
           attackBonus: 4,
           damageFormula: "1d6+2",
           damageType: "колющий",
-          range: "5 см",
+          range: "1,5 м",
           description: "Действие: при попадании цель может быть сбита с ног.",
         },
       ],
@@ -703,7 +704,7 @@ export function buildDemoBundle(
     layer: "tokens",
     name: "Разбойник",
     assetId: null,
-    imageUrl: null,
+    imageUrl: BANDIT_PORTRAIT,
     color: "#991b1b",
     x: 805,
     y: 315,
@@ -831,8 +832,8 @@ export function buildDemoBundle(
       : {
           id: "enc_outpost",
           sceneId: activeScene.id,
-          active: true,
-          round: 2,
+          active: scenario !== "opening",
+          round: scenario === "opening" ? 1 : 2,
           // In hiddenTurn subMode, server sends turnIndex: -1 (hidden entity is acting!)
           turnIndex: scenario === "combat" && subMode === "hiddenTurn" ? -1 : 0,
           entries: encounterEntries,
@@ -867,13 +868,13 @@ export function buildDemoBundle(
       visibility: "public",
       recipientUserId: null,
       content:
-        scenario === "explore"
+        scenario === "opening" ? "Отряд вошёл в Старую заставу." : scenario === "explore"
           ? "Группа вошла в Старую заставу. Впереди закрытая дубовая дверь, рядом кузнец Борис, доска заказов и запертый сундук."
-          : "Раунд 2. Элира заметила разбойника в проёме восточного зала (25 см).",
+          : "Раунд 2. Элира заметила разбойника в проёме восточного зала (7,5 м).",
       rollData: null,
       createdAt: Date.now() - 90_000,
     },
-    ...(scenario !== "explore"
+    ...(scenario !== "explore" && scenario !== "opening"
       ? [
           {
             id: "msg_2",

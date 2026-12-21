@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useVttStore } from "../store";
+import { isEffectiveDm } from "../lib/tactical";
 
 interface ActiveRollVisual {
   id: string;
@@ -14,8 +15,12 @@ interface ActiveRollVisual {
 
 export function DiceOverlay() {
   const messages = useVttStore((s) => s.messages);
+  const me = useVttStore((s) => s.me);
+  const viewAsPlayer = useVttStore((s) => s.viewAsPlayer);
+  const encounter = useVttStore((s) => s.encounter);
   const [visual, setVisual] = useState<ActiveRollVisual | null>(null);
   const [lastSeenId, setLastSeenId] = useState<string | null>(null);
+  const effectiveDm = isEffectiveDm(me, viewAsPlayer);
 
   useEffect(() => {
     const latest = messages[messages.length - 1];
@@ -44,7 +49,8 @@ export function DiceOverlay() {
     return () => window.clearTimeout(t);
   }, [messages, lastSeenId]);
 
-  if (!visual) return null;
+  // Player combat shows short result at the target and full roll details in Chat/Journal (no second popup over tray)
+  if (!visual || (!effectiveDm && encounter?.active)) return null;
 
   const cleanLabel = visual.label.startsWith(`${visual.authorName}:`)
     ? visual.label.slice(visual.authorName.length + 1).trim()

@@ -150,11 +150,15 @@ interface VttState {
   activeHeroTokenId: string | null;
   inspectedEntity: InspectedEntity | null;
   targetTokenId: string | null;
+  hoveredTargetTokenId: string | null;
   selectedTokenId: string | null;
+  selectedActionId: string | null;
   openActorId: string | null;
   openSheetTab: SheetTab;
   partyFollow: boolean;
   linkedCompanionIds: string[];
+  demoActionUsed: boolean;
+  openingHighlight: string | null;
 
   pendingActions: Record<string, { label: string; startedAt: number }>;
   actionFeedback: ActionFeedback | null;
@@ -192,7 +196,9 @@ interface VttState {
   setActiveHeroTokenId: (id: string | null) => void;
   setInspectedEntity: (entity: InspectedEntity | null) => void;
   setTargetTokenId: (id: string | null) => void;
+  setHoveredTargetTokenId: (id: string | null) => void;
   setSelectedTokenId: (id: string | null) => void;
+  setSelectedActionId: (id: string | null) => void;
   setOpenActorId: (id: string | null, tab?: SheetTab) => void;
   togglePartyFollow: () => void;
   toggleLinkedCompanion: (tokenId: string) => void;
@@ -516,8 +522,13 @@ function createVttState(
     if (bundle.activeHeroTokenId) {
       sessionStorage.setItem(HERO_KEY, bundle.activeHeroTokenId);
     }
+    const heroTok = bundle.tokens.find((t) => t.id === bundle.activeHeroTokenId);
+    const heroActor = heroTok?.actorId
+      ? bundle.actors.find((a) => a.id === heroTok.actorId)
+      : null;
     set({
       demoMode: true,
+      openingHighlight: null,
       demoScenario: scenario,
       demoSubMode: subMode,
       demoSquad: squad,
@@ -545,8 +556,12 @@ function createVttState(
       compendium: [],
       shownHandout: bundle.shownHandout,
       viewAsPlayer: false,
+      rightPanelOpen: scenario === "dm",
       activeHeroTokenId: bundle.activeHeroTokenId,
       targetTokenId: bundle.targetTokenId,
+      hoveredTargetTokenId: null,
+      selectedActionId: scenario === "opening" ? null : heroActor?.stats.actions[0]?.id ?? null,
+      demoActionUsed: false,
       inspectedEntity: bundle.inspectedDoorId
         ? { kind: "door", id: bundle.inspectedDoorId }
         : bundle.targetTokenId
@@ -613,16 +628,20 @@ function createVttState(
     activeHeroTokenId: null,
     inspectedEntity: null,
     targetTokenId: null,
+    hoveredTargetTokenId: null,
     selectedTokenId: null,
+    selectedActionId: null,
     openActorId: null,
     openSheetTab: "main",
     partyFollow: true,
     linkedCompanionIds: [],
+    demoActionUsed: false,
     pendingActions: {},
     actionFeedback: null,
     toast: null,
 
     demoMode: false,
+    openingHighlight: null,
     demoScenario: "explore",
     demoSubMode: "normal",
     demoSquad: "duo",
@@ -1240,13 +1259,19 @@ function createVttState(
     setActiveHeroTokenId: (id) => {
       if (id) sessionStorage.setItem(HERO_KEY, id);
       else sessionStorage.removeItem(HERO_KEY);
-      set((state) => ({
-        activeHeroTokenId: id,
-        selectedTokenId: id,
-        linkedCompanionIds: id
-          ? state.linkedCompanionIds.filter((cid) => cid !== id)
-          : state.linkedCompanionIds,
-      }));
+      set((state) => {
+        const tok = id ? state.tokens.find((t) => t.id === id) : null;
+        const actor = tok?.actorId ? state.actors.find((a) => a.id === tok.actorId) : null;
+        return {
+          activeHeroTokenId: id,
+          selectedTokenId: id,
+          selectedActionId: state.demoMode && state.demoScenario === "opening" ? null : actor?.stats.actions[0]?.id ?? null,
+          actionFeedback: null,
+          linkedCompanionIds: id
+            ? state.linkedCompanionIds.filter((cid) => cid !== id)
+            : state.linkedCompanionIds,
+        };
+      });
     },
 
     setInspectedEntity: (inspectedEntity) =>
@@ -1256,7 +1281,11 @@ function createVttState(
           inspectedEntity?.kind === "token" ? inspectedEntity.id : state.activeHeroTokenId,
       })),
 
-    setTargetTokenId: (targetTokenId) => set({ targetTokenId }),
+    setTargetTokenId: (targetTokenId) => set({ targetTokenId, actionFeedback: null }),
+
+    setHoveredTargetTokenId: (hoveredTargetTokenId) => set({ hoveredTargetTokenId }),
+
+    setSelectedActionId: (selectedActionId) => set({ selectedActionId, actionFeedback: null }),
 
     setSelectedTokenId: (id) =>
       set((state) => {
@@ -1305,6 +1334,19 @@ function createVttState(
       }
       if (s.inspectedEntity?.kind === "demo_object") {
         void s.interactDemoObject(s.inspectedEntity.id);
+        return;
+      }
+      if (s.demoMode && s.demoScenario === "opening") return;
+      const targetId = s.targetTokenId ?? s.hoveredTargetTokenId;
+      if (targetId && s.activeHeroTokenId) {
+        const heroTok = s.tokens.find((t) => t.id === s.activeHeroTokenId);
+        const heroActor = heroTok?.actorId ? s.actors.find((a) => a.id === heroTok.actorId) : null;
+        const chosen =
+          heroActor?.stats.actions.find((a) => a.id === s.selectedActionId) ??
+          heroActor?.stats.actions[0];
+        if (heroActor && chosen) {
+          void s.attackTarget(heroActor.id, chosen.id, targetId, "normal");
+        }
       }
     },
 
@@ -1705,8 +1747,10 @@ function createVttState(
 
         setPending("attack", `${action.name}...`);
         await makeDemoFeedbackDelay(260);
+        const opening = s.demoScenario === "opening";
+        if (opening && get().encounter !== s.encounter) return;
         clearPending("attack");
-
+        const firstStrike = opening && s.encounter && !s.encounter.active;
         const dmg = 8;
         const nextMessages: ChatMessage[] = [
           ...get().messages,
@@ -1733,8 +1777,13 @@ function createVttState(
           },
         ];
 
+        const isBonus = /метка|бонус|второе дыхание/i.test(`${action.name} ${action.description}`);
         set((cur) => ({
           messages: nextMessages,
+          demoActionUsed: firstStrike ? false : isBonus ? cur.demoActionUsed : true,
+          ...(firstStrike && s.encounter ? {
+            encounter: { ...s.encounter, active: true },
+          } : {}),
           tokens: cur.tokens.map((t) => {
             if (t.id !== targetTokenId) return t;
             const nextCur = t.hpCurrent !== null ? Math.max(0, t.hpCurrent - dmg) : null;
@@ -1748,7 +1797,7 @@ function createVttState(
 
         get().setActionFeedback({
           targetTokenId,
-          text: `Попадание · −${dmg} урона`,
+          text: isBonus ? `${action.name} · +1d6` : `Попадание · −${dmg} ОЗ`,
           tone: "hit",
         });
         return;
@@ -1812,10 +1861,16 @@ function createVttState(
         if (!enc || !enc.active || enc.entries.length === 0) return;
         setPending("turn", "Передача хода...");
         await makeDemoFeedbackDelay(180);
+        if (get().encounter !== enc) return;
         clearPending("turn");
         const nextIdx = (Math.max(-1, enc.turnIndex) + 1) % enc.entries.length;
         const nextRound = nextIdx === 0 ? enc.round + 1 : enc.round;
-        set({ encounter: { ...enc, turnIndex: nextIdx, round: nextRound } });
+        set({
+          encounter: { ...enc, turnIndex: nextIdx, round: nextRound },
+          ...(get().demoScenario === "opening" ? { selectedActionId: null } : {}),
+          demoActionUsed: false,
+          actionFeedback: null,
+        });
         return;
       }
       const scene = get().activeScene;

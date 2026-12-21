@@ -1,5 +1,6 @@
 import { AlertTriangle, FlaskConical, MessageSquare, Route, ScrollText, ShieldAlert, WifiOff } from "lucide-react";
 import { useVttStore } from "../store";
+import { formatSceneDistance } from "../lib/tactical";
 import type { DemoCombatSubMode, DemoScenarioId, DemoSquadPreset } from "../demo/showcaseData";
 
 const SCENARIOS: { id: DemoScenarioId; label: string }[] = [
@@ -148,6 +149,7 @@ export function DemoTopStrip() {
 
 export function DemoCanvasOverlays() {
   const {
+    activeScene,
     demoMode,
     demoReaction,
     demoGroupRoute,
@@ -217,7 +219,7 @@ export function DemoCanvasOverlays() {
                     key={m.name}
                     className="rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-slate-200"
                   >
-                    {m.name} → [{m.cellX},{m.cellY}] · {m.costFeet} см
+                    {m.name} → [{m.cellX},{m.cellY}] · {formatSceneDistance(m.costFeet, activeScene)}
                   </span>
                 ))}
               </div>

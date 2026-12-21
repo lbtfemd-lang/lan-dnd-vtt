@@ -2,35 +2,26 @@ import {
   Backpack,
   BookOpen,
   ChevronRight,
-  ClipboardList,
   Crosshair,
-  DoorClosed,
-  DoorOpen,
   Footprints,
-  Hammer,
   Loader2,
-  Lock,
-  Package,
   ScrollText,
   Shield,
   Sparkles,
   Sword,
   Swords,
   Users,
-  X,
 } from "lucide-react";
 import { effectiveAc } from "@vtt/shared";
 import { useVttStore } from "../store";
 import {
-  describeDoorInteraction,
-  describeObjectApproach,
   evaluateCombatAction,
+  formatSceneDistance,
+  formatSceneNumber,
   formatTokenHp,
-  formatUnitLabel,
   getControlledTokens,
   getVisibleEncounterState,
   isEffectiveDm,
-  measureDistanceBetweenPoints,
 } from "../lib/tactical";
 
 /**
@@ -72,25 +63,23 @@ export function HeroActionBar() {
     activeScene,
     tokens,
     actors,
-    walls,
     encounter,
     viewAsPlayer,
     activeHeroTokenId,
-    inspectedEntity,
     targetTokenId,
+    hoveredTargetTokenId,
+    selectedActionId,
     pendingActions,
     demoMode,
-    demoObjects,
+    demoActionUsed,
     partyFollow,
     linkedCompanionIds,
-    setTargetTokenId,
+    setSelectedActionId,
     setOpenActorId,
     setRightTab,
     setRightPanelOpen,
     togglePartyFollow,
     attackTarget,
-    approachAndToggleDoor,
-    interactDemoObject,
     nextTurn,
   } = useVttStore();
 
@@ -104,10 +93,11 @@ export function HeroActionBar() {
   const heroActor = activeHero.actorId
     ? actors.find((a) => a.id === activeHero.actorId) ?? null
     : null;
+  const resolvedTargetId = targetTokenId ?? hoveredTargetTokenId;
   const targetToken =
-    targetTokenId &&
-    tokens.find((t) => t.id === targetTokenId && (effectiveDm || !t.hidden))
-      ? tokens.find((t) => t.id === targetTokenId)!
+    resolvedTargetId &&
+    tokens.find((t) => t.id === resolvedTargetId && (effectiveDm || !t.hidden))
+      ? tokens.find((t) => t.id === resolvedTargetId)!
       : null;
 
   const diagRule = campaign?.settings.diagonalRule ?? "5-5-5";
@@ -123,121 +113,46 @@ export function HeroActionBar() {
   const speedUnits = heroActor?.stats.speed ?? 30;
   const usedUnits = Number((activeHero.moveUsedCells * activeScene.cellDistance).toFixed(1));
   const remainingMove = Math.max(0, Number((speedUnits - usedUnits).toFixed(1)));
-  const unitLabel = formatUnitLabel(activeScene.gridUnit);
-  const targetDistance =
-    targetToken && targetToken.id !== activeHero.id
-      ? measureDistanceBetweenPoints(activeHero, targetToken, activeScene, diagRule)
-      : null;
-
   const attackPending = pendingActions["attack"]?.label ?? null;
   const turnPending = Boolean(pendingActions["turn"]);
   const actions = heroActor?.stats.actions ?? [];
+  const activeActionId =
+    selectedActionId && actions.some((a) => a.id === selectedActionId)
+      ? selectedActionId
+      : actions[0]?.id ?? null;
+  const activeAction = actions.find((a) => a.id === activeActionId) ?? null;
   const otherCompanionsCount = linkedCompanionIds.filter(
     (cid) => cid !== activeHero.id && controlledTokens.some((ct) => ct.id === cid)
   ).length;
 
-  // Priority action for currently inspected door or world object
-  const inspectedDoor =
-    inspectedEntity?.kind === "door"
-      ? walls.find(
-          (w) =>
-            w.id === inspectedEntity.id &&
-            (w.kind === "door" || (effectiveDm && w.kind === "secret_door"))
-        ) ?? null
+  // Evaluate ONLY the currently selected weapon so switching back to Bow clears stale melee errors
+  const selectedEval =
+    showCombatTray && activeAction
+      ? evaluateCombatAction({
+          action: activeAction,
+          heroToken: activeHero,
+          targetToken,
+          scene: activeScene,
+          diagonalRule: diagRule,
+          pendingReason: attackPending ? "Ожидание ответа..." : null,
+        })
       : null;
-  const doorInfo = inspectedDoor
-    ? describeDoorInteraction({
-        door: inspectedDoor,
-        heroToken: activeHero,
-        scene: activeScene,
-        effectiveDm,
-        playersAllowed: campaign?.settings.playersCanOpenUnlockedDoors ?? true,
-        diagonalRule: diagRule,
-      })
-    : null;
-
-  const inspectedDemoObj =
-    inspectedEntity?.kind === "demo_object"
-      ? demoObjects.find((o) => o.id === inspectedEntity.id) ?? null
+  const selectedBlockedNote =
+    selectedEval && !selectedEval.available && selectedEval.reason && selectedEval.reason !== "Выберите цель на карте"
+      ? selectedEval.reason
       : null;
-  const objApproach = inspectedDemoObj
-    ? describeObjectApproach(activeHero, { x: inspectedDemoObj.x, y: inspectedDemoObj.y }, activeScene, diagRule)
-    : null;
-
-  const priorityTile = (() => {
-    if (inspectedDoor && doorInfo) {
-      const pending = Boolean(pendingActions[`door:${inspectedDoor.id}`]);
-      return {
-        key: `prio-door-${inspectedDoor.id}`,
-        title: doorInfo.buttonLabel,
-        shortLabel: doorInfo.isOpen ? "Закрыть" : doorInfo.isLocked && !effectiveDm ? "Заперта" : "Открыть",
-        sub:
-          doorInfo.distanceUnits !== null
-            ? `${doorInfo.distanceUnits} ${unitLabel}`
-            : doorInfo.stateLabel,
-        disabled: pending || Boolean(doorInfo.blockedReason),
-        loading: pending,
-        icon: doorInfo.isLocked && !effectiveDm ? Lock : doorInfo.isOpen ? DoorClosed : DoorOpen,
-        tooltip: `${doorInfo.buttonLabel} · ${doorInfo.helperText}`,
-        onClick: () => void approachAndToggleDoor(inspectedDoor.id),
-      };
-    }
-    if (inspectedDemoObj && objApproach) {
-      const pending = Boolean(pendingActions[`obj:${inspectedDemoObj.id}`]);
-      const Icon =
-        inspectedDemoObj.kind === "npc"
-          ? Hammer
-          : inspectedDemoObj.kind === "chest"
-          ? Package
-          : ClipboardList;
-      return {
-        key: `prio-obj-${inspectedDemoObj.id}`,
-        title: objApproach.needsApproach
-          ? `Подойти и ${inspectedDemoObj.actionLabel.toLowerCase()}`
-          : inspectedDemoObj.actionLabel,
-        shortLabel: inspectedDemoObj.kind === "npc" ? "Разговор" : inspectedDemoObj.kind === "chest" ? "Сундук" : "Заказы",
-        sub:
-          objApproach.distanceUnits !== null
-            ? `${objApproach.distanceUnits} ${unitLabel}`
-            : inspectedDemoObj.stateLabel,
-        disabled: pending,
-        loading: pending,
-        icon: Icon,
-        tooltip: inspectedDemoObj.blockedReason ?? inspectedDemoObj.description,
-        onClick: () => void interactDemoObject(inspectedDemoObj.id),
-      };
-    }
-    return null;
-  })();
-
-  // First melee/ranged unavailability note (shown once clearly if target selected)
-  const blockedCombatNote = targetToken
-    ? actions
-        .slice(0, 3)
-        .map((act) => ({
-          act,
-          res: evaluateCombatAction({
-            action: act,
-            heroToken: activeHero,
-            targetToken,
-            scene: activeScene,
-            diagonalRule: diagRule,
-          }),
-        }))
-        .find((x) => !x.res.available && x.res.reason && x.res.reason !== "Выберите цель на карте")
-    : null;
 
   return (
     <section
       aria-label="Панель действующего героя"
-      className="pointer-events-auto relative ml-6 2xl:ml-7 flex items-center"
+      className="pointer-events-auto relative ml-6 flex items-center"
     >
-      {/* Main Blackened-Metal & Brass Tray */}
+      {/* Main Blackened-Metal & Brass Tray (~844x136 budget, centered in viewport) */}
       <div
-        className={`vtt-metal vtt-pop relative flex items-center gap-2.5 2xl:gap-4 pl-[64px] 2xl:pl-[96px] pr-2.5 2xl:pr-4 py-1.5 2xl:py-2.5 ${
+        className={`vtt-metal vtt-pop relative flex h-[106px] items-center gap-4 pl-[104px] py-2.5 ${
           showEndTurn
-            ? "rounded-l-[44px] rounded-r-[50px] 2xl:rounded-l-[48px] 2xl:rounded-r-[56px]"
-            : "rounded-l-[44px] rounded-r-[8px] 2xl:rounded-l-[48px]"
+            ? "rounded-l-[48px] rounded-r-[56px] pr-2"
+            : "rounded-l-[48px] rounded-r-[8px] pr-3.5"
         }`}
       >
         {/* Overhanging Round Portrait Medallion -> opens Sheet */}
@@ -246,7 +161,7 @@ export function HeroActionBar() {
           onClick={() => heroActor && setOpenActorId(heroActor.id, "main")}
           aria-label={`Лист героя: ${activeHero.name}`}
           title={`Открыть лист героя (${activeHero.name})`}
-          className="vtt-brass-circle group absolute -left-5 2xl:-left-7 top-1/2 z-10 flex h-[80px] w-[80px] 2xl:h-[112px] 2xl:w-[112px] -translate-y-1/2 items-center justify-center p-[4px] transition-[filter] duration-150 hover:brightness-110"
+          className="vtt-brass-circle group absolute -left-6 top-1/2 z-10 flex h-[118px] w-[118px] -translate-y-1/2 items-center justify-center p-[3px] transition-[filter] duration-150 hover:brightness-110"
         >
           <div className="relative h-full w-full overflow-hidden rounded-full bg-[#1a151c]">
             {activeHero.imageUrl ? (
@@ -266,56 +181,62 @@ export function HeroActionBar() {
               </span>
             )}
           </div>
-          <span className="absolute bottom-0 left-1/2 -translate-x-1/2 rounded-full border border-[#d6ad70] bg-gradient-to-b from-[#982438] to-[#4b0d1d] px-2 2xl:px-2.5 py-0.5 text-[11px] 2xl:text-[12px] font-semibold leading-none tabular-nums text-[#f8eaca] shadow-[0_2px_4px_#000] whitespace-nowrap">
+          <span className="absolute bottom-0 left-1/2 -translate-x-1/2 rounded-full border border-[#d6ad70] bg-gradient-to-b from-[#982438] to-[#4b0d1d] px-2.5 py-0.5 text-[13px] font-semibold leading-none tabular-nums text-[#f8eaca] shadow-[0_2px_4px_#000] whitespace-nowrap">
             {hpDisplay.exact ? `${hpDisplay.current}/${hpDisplay.max}` : hpDisplay.text}
           </span>
         </button>
 
-        {/* Meter Block: Name (Georgia), AC, Movement, Target / Follow status */}
-        <div className="grid min-w-[144px] max-w-[205px] 2xl:min-w-[208px] 2xl:max-w-[248px] grid-cols-2 items-center gap-x-2 2xl:gap-x-3 gap-y-0.5 text-[12px] 2xl:text-[14px] tabular-nums">
+        {/* Meter Block: Name (Georgia >=22px), AC & Movement (figures >=14px), Resource */}
+        <div className="grid min-w-[172px] grid-cols-2 items-center gap-x-3 gap-y-1 text-[14px] tabular-nums">
           <div className="col-span-2 flex items-center justify-between gap-2">
-            <span className="vtt-serif truncate text-[17px] 2xl:text-[24px] leading-tight text-[#ffda90]">
+            <span className="vtt-serif truncate text-[23px] leading-none text-[#ffda90]">
               {activeHero.name}
             </span>
           </div>
 
-          <span className="flex items-center gap-1 text-[#f8eaca]">
-            <Shield className="h-3.5 w-3.5 2xl:h-4 2xl:w-4 text-[#d9b477] shrink-0" />
+          <span className="flex items-center gap-1.5 text-[14px] text-[#f8eaca]">
+            <Shield className="h-4 w-4 text-[#d9b477] shrink-0" />
             КД {ac ?? "—"}
           </span>
 
           <span
-            className="flex items-center gap-1 text-[#f8eaca] whitespace-nowrap"
+            className="flex items-center gap-1.5 text-[14px] text-[#f8eaca] whitespace-nowrap"
             title="Доступная дистанция перемещения"
           >
-            <Footprints className="h-3.5 w-3.5 2xl:h-4 2xl:w-4 text-[#d9b477] shrink-0" />
-            {encounterView.active ? `${remainingMove}/${speedUnits}` : speedUnits} {unitLabel}
+            <Footprints className="h-4 w-4 text-[#d9b477] shrink-0" />
+            {encounterView.active
+              ? `${formatSceneNumber(remainingMove, activeScene)} / ${formatSceneDistance(speedUnits, activeScene)}`
+              : formatSceneDistance(speedUnits, activeScene)}
           </span>
 
-          {/* Bottom status row: Combat Turn / Target OR Explore Companion Follow */}
-          <div className="col-span-2 mt-0.5 flex flex-wrap items-center gap-1 text-[11px] 2xl:text-[13px]">
+          {/* Bottom resource indicator (no duplicated target chip or melee error here) */}
+          <div className="col-span-2 flex items-center gap-1.5 text-[13px]">
             {encounterView.active ? (
               <span
                 className={
-                  encounterView.isHiddenTurn
-                    ? "text-[#cab6ce]"
+                  encounterView.isHiddenTurn || (demoMode && demoActionUsed)
+                    ? "text-[#b5a795]"
                     : isMyTurn
-                    ? "text-[#6bd597] font-medium"
+                    ? "text-[#b8dfc7] font-medium"
                     : "text-[#e6c48b]"
                 }
               >
-                <span className="mr-1 text-[#6bd597]">◆</span>
+                <span className={`mr-1.5 ${demoMode && demoActionUsed ? "text-[#7c6e78]" : "text-[#6bd597]"}`}>
+                  ◆
+                </span>
                 {encounterView.isHiddenTurn
                   ? "Скрытый ход"
+                  : demoMode && demoActionUsed
+                  ? "Действие потрачено"
                   : isMyTurn
-                  ? "Действие · Ваш ход"
+                  ? selectedEval?.costLabel ?? "Действие"
                   : `Ход: ${encounterView.activeEntry?.name ?? "—"}`}
               </span>
             ) : controlledTokens.length > 1 ? (
               <button
                 type="button"
                 onClick={togglePartyFollow}
-                className="flex items-center gap-1 text-left text-[#b8dfc7] hover:text-[#ffdf8d] transition-colors"
+                className="flex items-center gap-1.5 text-left text-[#b8dfc7] hover:text-[#ffdf8d] transition-colors"
                 title="Переключить совместное следование отряда"
               >
                 <span className="text-[#6bd597]">◆</span>
@@ -325,70 +246,20 @@ export function HeroActionBar() {
               </button>
             ) : (
               <span className="text-[#b8dfc7]">
-                <span className="mr-1 text-[#6bd597]">◆</span>
+                <span className="mr-1.5 text-[#6bd597]">◆</span>
                 Исследование
               </span>
-            )}
-
-            {targetToken ? (
-              <span className="inline-flex items-center gap-1 rounded border border-[#a88955]/70 bg-[#100d12] px-1.5 py-[1px] text-[11px] text-[#ffdf8d]">
-                <Crosshair className="h-3 w-3 shrink-0" />
-                <span className="max-w-[78px] 2xl:max-w-[96px] truncate">Цель: {targetToken.name}</span>
-                {targetDistance !== null && (
-                  <span className="font-semibold">
-                    {targetDistance} {unitLabel}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setTargetTokenId(null)}
-                  className="ml-0.5 rounded p-0.5 text-[#cab6ce] hover:text-white"
-                  title="Снять цель (Esc)"
-                  aria-label="Снять цель"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </span>
-            ) : (
-              showCombatTray && (
-                <span className="text-[11px] text-[#cab6ce]">Выберите цель на карте</span>
-              )
             )}
           </div>
         </div>
 
-        {/* Vertical Brass Divider + Square Brass Command Tiles */}
-        <div className="flex flex-col gap-1 border-l border-[#6f5c48] pl-2.5 2xl:pl-4">
-          <div className="flex items-center gap-1.5 2xl:gap-2">
-            {/* Priority Selected Door / Object Tile */}
-            {priorityTile && (
-              <button
-                key={priorityTile.key}
-                type="button"
-                disabled={priorityTile.disabled}
-                onClick={priorityTile.onClick}
-                title={priorityTile.tooltip}
-                aria-label={priorityTile.title}
-                className="relative flex h-[56px] min-w-[68px] 2xl:h-[76px] 2xl:min-w-[96px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#ffdf8d] bg-gradient-to-b from-[#452a18] to-[#131117] px-2 text-[#ffdf8d] shadow-[inset_0_1px_0_rgba(255,223,141,0.18)] transition-[filter,border-color] duration-150 hover:brightness-115 disabled:opacity-50"
-              >
-                <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
-                  E
-                </span>
-                {priorityTile.loading ? (
-                  <Loader2 className="h-5 w-5 2xl:h-6 2xl:w-6 animate-spin text-[#ffdf8d]" />
-                ) : (
-                  <priorityTile.icon className="h-5 w-5 2xl:h-6 2xl:w-6 text-[#ffdf8d]" />
-                )}
-                <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca] whitespace-nowrap">
-                  {priorityTile.shortLabel}
-                </span>
-              </button>
-            )}
-
-            {/* Combat Actions (when encounter active OR target selected) */}
+        {/* Action Tiles separated by clean spacing (no extra inner divider frames) */}
+        <div className="ml-1 flex flex-col gap-1">
+          <div className="flex items-center gap-2.5">
             {showCombatTray ? (
               <>
                 {actions.slice(0, 3).map((act, idx) => {
+                  const isSelected = activeActionId === act.id;
                   const evalRes = evaluateCombatAction({
                     action: act,
                     heroToken: activeHero,
@@ -397,7 +268,12 @@ export function HeroActionBar() {
                     diagonalRule: diagRule,
                     pendingReason: attackPending ? "Ожидание ответа..." : null,
                   });
-                  const canClick = evalRes.available && Boolean(heroActor) && !attackPending;
+                  const isBonus = evalRes.costLabel === "Бонус";
+                  const canAttackNow =
+                    evalRes.available &&
+                    Boolean(heroActor) &&
+                    !attackPending &&
+                    !(demoMode && !isBonus && demoActionUsed);
                   const Icon = pickActionIcon(act.name, act.range);
                   const shortName = formatActionTileLabel(act.name);
                   const iconTints = [
@@ -410,42 +286,36 @@ export function HeroActionBar() {
                     <button
                       key={act.id}
                       type="button"
-                      disabled={!canClick}
+                      aria-pressed={isSelected}
                       onClick={() => {
-                        if (!heroActor || !canClick) return;
-                        const resolvedTargetId = targetToken?.id ?? activeHero.id;
-                        void attackTarget(heroActor.id, act.id, resolvedTargetId, "normal");
+                        if (!isSelected) {
+                          setSelectedActionId(act.id);
+                          return;
+                        }
+                        if (!heroActor || !canAttackNow || !targetToken) return;
+                        void attackTarget(heroActor.id, act.id, targetToken.id, "normal");
                       }}
                       title={
                         evalRes.reason ??
-                        `${act.name} (${evalRes.costLabel})${act.damageFormula ? ` · ${act.damageFormula}` : ""}`
+                        `${act.name} (${evalRes.costLabel}) · ${act.range}${act.damageFormula ? ` · ${act.damageFormula}` : ""}`
                       }
-                      aria-label={`${act.name}${evalRes.reason ? ` (${evalRes.reason})` : ""}`}
-                      className={`relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-[4px] border bg-gradient-to-b from-[#27232c] to-[#131117] px-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 ${iconTints} ${
-                        canClick
-                          ? "border-[#a88955] hover:border-[#ffdf8d] hover:brightness-115"
-                          : "border-[#4b3e33] opacity-55 cursor-not-allowed"
-                      }`}
+                      aria-label={`${act.name}${isSelected ? " (выбрано)" : ""}${evalRes.reason ? ` (${evalRes.reason})` : ""}`}
+                      className={`relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border bg-gradient-to-b px-1 transition-[filter,border-color,background] duration-150 ${iconTints} ${
+                        isSelected
+                          ? "border-[#ffdf8d] from-[#3e2919] to-[#141218] shadow-[inset_0_1px_0_rgba(255,223,141,0.2)]"
+                          : "border-[#5e5143] from-[#232028] to-[#131117] hover:border-[#a88955]"
+                      } ${!evalRes.available && !isSelected ? "opacity-65" : ""}`}
                     >
-                      <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
+                      <span className="absolute top-1 right-1.5 text-[10px] font-semibold leading-none text-[#b5a38e]">
                         {idx + 1}
                       </span>
-                      {attackPending ? (
-                        <Loader2 className="h-5 w-5 2xl:h-6 2xl:w-6 animate-spin" />
+                      {attackPending && isSelected ? (
+                        <Loader2 className="h-6 w-6 animate-spin" />
                       ) : (
-                        <Icon className="h-5 w-5 2xl:h-6 2xl:w-6" />
+                        <Icon className="h-6 w-6" />
                       )}
-                      <span className="max-w-[68px] 2xl:max-w-[74px] truncate text-[12px] 2xl:text-[13px] font-medium leading-tight text-[#f8eaca]">
+                      <span className="max-w-[62px] truncate text-[12px] font-medium leading-none text-[#f8eaca]">
                         {shortName}
-                      </span>
-                      <span className="text-[11px] leading-none text-[#e6c48b]/90 whitespace-nowrap tabular-nums">
-                        {evalRes.available
-                          ? act.attackBonus !== null
-                            ? `+${act.attackBonus}`
-                            : act.damageFormula || act.range
-                          : evalRes.rangeUnits && evalRes.distanceUnits
-                          ? `${evalRes.distanceUnits}>${evalRes.rangeUnits} ${unitLabel}`
-                          : "Нет цели"}
                       </span>
                     </button>
                   );
@@ -455,13 +325,13 @@ export function HeroActionBar() {
                   type="button"
                   onClick={() => heroActor && setOpenActorId(heroActor.id, "inventory")}
                   title="Открыть инвентарь / рюкзак"
-                  className="relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#8a7057] bg-gradient-to-b from-[#27232c] to-[#131117] px-1.5 text-[#e8be8b] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 hover:border-[#ffdf8d] hover:brightness-115"
+                  className="relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#5e5143] bg-gradient-to-b from-[#232028] to-[#131117] px-1 text-[#e8be8b] transition-[filter,border-color] duration-150 hover:border-[#a88955]"
                 >
-                  <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
+                  <span className="absolute top-1 right-1.5 text-[10px] font-semibold leading-none text-[#b5a38e]">
                     4
                   </span>
-                  <Backpack className="h-5 w-5 2xl:h-6 2xl:w-6" />
-                  <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca]">
+                  <Backpack className="h-6 w-6" />
+                  <span className="text-[12px] font-medium leading-none text-[#f8eaca]">
                     Рюкзак
                   </span>
                 </button>
@@ -471,30 +341,30 @@ export function HeroActionBar() {
                     type="button"
                     onClick={() => setOpenActorId(heroActor.id, "main")}
                     title="Открыть полный лист героя"
-                    className="relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#8a7057] bg-gradient-to-b from-[#27232c] to-[#131117] px-1.5 text-[#96d4b5] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 hover:border-[#ffdf8d] hover:brightness-115"
+                    className="relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#5e5143] bg-gradient-to-b from-[#232028] to-[#131117] px-1 text-[#96d4b5] transition-[filter,border-color] duration-150 hover:border-[#a88955]"
                   >
-                    <BookOpen className="h-5 w-5 2xl:h-6 2xl:w-6" />
-                    <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca]">
+                    <BookOpen className="h-6 w-6" />
+                    <span className="text-[12px] font-medium leading-none text-[#f8eaca]">
                       Лист
                     </span>
                   </button>
                 )}
               </>
             ) : (
-              /* Exploration Brass Tiles: Лист · Отряд · Рюкзак · Журнал */
+              /* Exploration Tiles: Лист · Отряд · Рюкзак · Журнал (door prompt stays at the door itself) */
               <>
                 {heroActor && (
                   <button
                     type="button"
                     onClick={() => setOpenActorId(heroActor.id, "main")}
                     title="Открыть полный лист героя"
-                    className="relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#8a7057] bg-gradient-to-b from-[#27232c] to-[#131117] px-2 text-[#f2c57c] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 hover:border-[#ffdf8d] hover:brightness-115"
+                    className="relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#5e5143] bg-gradient-to-b from-[#232028] to-[#131117] px-1 text-[#f2c57c] transition-[filter,border-color] duration-150 hover:border-[#a88955]"
                   >
-                    <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
+                    <span className="absolute top-1 right-1.5 text-[10px] font-semibold leading-none text-[#b5a38e]">
                       1
                     </span>
-                    <BookOpen className="h-5 w-5 2xl:h-6 2xl:w-6" />
-                    <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca]">
+                    <BookOpen className="h-6 w-6" />
+                    <span className="text-[12px] font-medium leading-none text-[#f8eaca]">
                       Лист
                     </span>
                   </button>
@@ -507,13 +377,13 @@ export function HeroActionBar() {
                     setRightTab("actors");
                   }}
                   title="Открыть список персонажей и отряд"
-                  className="relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#8a7057] bg-gradient-to-b from-[#27232c] to-[#131117] px-2 text-[#95c9de] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 hover:border-[#ffdf8d] hover:brightness-115"
+                  className="relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#5e5143] bg-gradient-to-b from-[#232028] to-[#131117] px-1 text-[#95c9de] transition-[filter,border-color] duration-150 hover:border-[#a88955]"
                 >
-                  <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
+                  <span className="absolute top-1 right-1.5 text-[10px] font-semibold leading-none text-[#b5a38e]">
                     2
                   </span>
-                  <Users className="h-5 w-5 2xl:h-6 2xl:w-6" />
-                  <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca]">
+                  <Users className="h-6 w-6" />
+                  <span className="text-[12px] font-medium leading-none text-[#f8eaca]">
                     Отряд
                   </span>
                 </button>
@@ -522,13 +392,13 @@ export function HeroActionBar() {
                   type="button"
                   onClick={() => heroActor && setOpenActorId(heroActor.id, "inventory")}
                   title="Открыть инвентарь / рюкзак"
-                  className="relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#8a7057] bg-gradient-to-b from-[#27232c] to-[#131117] px-2 text-[#e8be8b] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 hover:border-[#ffdf8d] hover:brightness-115"
+                  className="relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#5e5143] bg-gradient-to-b from-[#232028] to-[#131117] px-1 text-[#e8be8b] transition-[filter,border-color] duration-150 hover:border-[#a88955]"
                 >
-                  <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
+                  <span className="absolute top-1 right-1.5 text-[10px] font-semibold leading-none text-[#b5a38e]">
                     3
                   </span>
-                  <Backpack className="h-5 w-5 2xl:h-6 2xl:w-6" />
-                  <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca]">
+                  <Backpack className="h-6 w-6" />
+                  <span className="text-[12px] font-medium leading-none text-[#f8eaca]">
                     Рюкзак
                   </span>
                 </button>
@@ -540,13 +410,13 @@ export function HeroActionBar() {
                     setRightTab("world");
                   }}
                   title="Открыть журнал, заметки и раздатки"
-                  className="relative flex h-[56px] min-w-[56px] 2xl:h-[76px] 2xl:min-w-[76px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#8a7057] bg-gradient-to-b from-[#27232c] to-[#131117] px-2 text-[#96d4b5] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-[filter,border-color] duration-150 hover:border-[#ffdf8d] hover:brightness-115"
+                  className="relative flex h-[68px] w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[4px] border border-[#5e5143] bg-gradient-to-b from-[#232028] to-[#131117] px-1 text-[#96d4b5] transition-[filter,border-color] duration-150 hover:border-[#a88955]"
                 >
-                  <span className="vtt-keycap absolute -top-2 -right-1 h-5 w-5 rounded-full text-[11px]">
+                  <span className="absolute top-1 right-1.5 text-[10px] font-semibold leading-none text-[#b5a38e]">
                     4
                   </span>
-                  <ScrollText className="h-5 w-5 2xl:h-6 2xl:w-6" />
-                  <span className="text-[12px] 2xl:text-[13px] font-medium leading-none text-[#f8eaca]">
+                  <ScrollText className="h-6 w-6" />
+                  <span className="text-[12px] font-medium leading-none text-[#f8eaca]">
                     Журнал
                   </span>
                 </button>
@@ -554,27 +424,26 @@ export function HeroActionBar() {
             )}
           </div>
 
-          {/* Single concise unavailability readout when a combat weapon is out of reach */}
-          {blockedCombatNote && (
-            <div className="text-[12px] leading-none text-[#fda4af]">
-              {blockedCombatNote.act.name}: {blockedCombatNote.res.reason}
+          {selectedBlockedNote && (
+            <div className="text-[12px] leading-none text-[#f2a0a8]">
+              {activeAction?.name}: {selectedBlockedNote}
             </div>
           )}
         </div>
 
-        {/* Dedicated Round End Turn Button with gap */}
+        {/* Dedicated Round End Turn Medallion */}
         {showEndTurn && (
           <button
             type="button"
             disabled={turnPending}
             onClick={() => void nextTurn()}
             title="Завершить текущий ход"
-            className="vtt-next-circle vtt-serif ml-1 flex h-[70px] w-[70px] 2xl:h-[96px] 2xl:w-[96px] shrink-0 flex-col items-center justify-center gap-0.5 text-[13px] 2xl:text-[18px] leading-tight transition hover:brightness-115 disabled:opacity-50"
+            className="vtt-next-circle vtt-serif ml-2 flex h-[96px] w-[96px] shrink-0 flex-col items-center justify-center gap-0.5 text-[16px] leading-tight transition-[filter] duration-150 hover:brightness-115 disabled:opacity-50"
           >
             {turnPending ? (
               <Loader2 className="h-5 w-5 animate-spin" />
             ) : (
-              <ChevronRight className="h-4 w-4 2xl:h-5 2xl:w-5" />
+              <ChevronRight className="h-5 w-5" />
             )}
             <span>Конец</span>
             <span>хода</span>

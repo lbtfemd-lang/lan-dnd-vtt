@@ -11,13 +11,9 @@
   --brass-red: #b83244;
   --brass-hp: #e44451;
   --brass-mint: #6bd597;
-  --brass-metal: linear-gradient(180deg, #342e2c 0%, #1c1b20 22%, #16151a 80%, #282227 100%);
-  --brass-rim:
-    0 0 0 2px #0e0b0d,
-    0 0 0 3px #896843,
-    0 6px 18px rgba(5, 2, 8, 0.72),
-    inset 0 0 0 2px #141015,
-    inset 0 0 0 3px #695037;
+  --brass-metal: linear-gradient(180deg, #2d2727 0%, #1b1a1f 28%, #141318 82%, #221d22 100%);
+  /* Single crisp outer brass frame & subtle dark outline (no nested double gold frames) */
+  --brass-rim: 0 0 0 2px #0e0b0d, 0 8px 24px rgba(5, 2, 8, 0.7);
   --bg-panel: #17161c;
   --border-subtle: rgba(214, 183, 127, 0.55);
   --accent-gold: #e6c48b;
@@ -108,11 +104,11 @@ summary:focus-visible,
   animation: vtt-dice-spin 0.44s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Blackened metal & double-bevel brass chrome (opaque by design) */
+/* Single-border blackened metal & brass chrome */
 .vtt-glass,
 .vtt-metal {
   background: var(--brass-metal);
-  border: 1px solid #d6b77f;
+  border: 1px solid #a88955;
   box-shadow: var(--brass-rim);
   color: var(--brass-paper);
 }
@@ -125,20 +121,21 @@ summary:focus-visible,
 }
 
 .vtt-brass-card {
-  background: #121015;
-  border: 2px solid #a68a62;
-  border-radius: 46px 46px 7px 7px;
-  box-shadow: var(--brass-rim);
+  background: #141218;
+  border: 1.5px solid #5e5143;
+  border-radius: 42px 42px 6px 6px;
+  box-shadow: 0 0 0 2px #0e0b0d, 0 6px 16px rgba(0, 0, 0, 0.55);
 }
 
 .vtt-brass-card-active {
   border-color: #ffdf8d;
-  box-shadow: var(--brass-rim), 0 0 18px rgba(255, 189, 82, 0.55);
+  box-shadow: 0 0 0 2px #0e0b0d, 0 0 18px rgba(255, 198, 101, 0.5);
 }
 
 .vtt-next-circle {
   background: radial-gradient(circle at 50% 35%, #354f67 0%, #152037 68%, #130f14 100%);
-  border: 1px solid var(--brass-gold);
+  border: 1.5px solid var(--brass-gold);
+  border-radius: 9999px;
   box-shadow: var(--brass-rim);
   color: #fee1ab;
 }

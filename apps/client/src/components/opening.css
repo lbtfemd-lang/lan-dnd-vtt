@@ -1,0 +1,79 @@
+.opening-belt, .opening-target {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #f2e8d4;
+  font: 14px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(#242b31, #14191f 82%);
+  border: 1px solid #af8951;
+  box-shadow: 0 6px 18px #0009;
+}
+.opening-target {right:20px; top:82px; padding:10px 18px 10px 12px; border-radius:8px; border-left:3px solid #f08b76; color:#f08b76}
+.opening-target strong,.opening-hero strong {font: bold 20px Georgia,serif; color:#f2e8d4}
+.opening-target img,.opening-hero img {width:48px; height:48px; border-radius:50%; object-fit:cover; border:1px solid #af8951}
+.opening-belt {
+  --slot:48px;
+  left:50%; transform:translateX(-50%); bottom:16px;
+  width: min(792px, calc(100% - 24px)); height:108px;
+  border-radius:18px 56px 56px 18px; padding:10px 8px 10px 14px;
+  justify-content:space-between;
+}
+.opening-hero, .opening-party, .opening-end, .opening-shortcuts {display:flex;flex-direction:column;align-items:center;gap:3px}
+.opening-hero {width:88px}
+.opening-hero span,.opening-resources span,.opening-shortcuts button {display:flex; gap:4px; align-items:center}
+.opening-resources {display:flex; justify-content:space-between; margin-bottom:10px; font-weight:550; color:#8dceaa}
+.opening-resources span:last-child {color:#f2e8d4}
+.opening-resources .spent, .opening-target strong + div {color:#f08b76}
+.opening-slots {display:grid;grid-template-columns:repeat(9,var(--slot));gap:6px}
+.opening-slots > *, .opening-shortcuts button {
+  position:relative;display:flex;align-items:center;justify-content:center;
+  width:var(--slot);height:var(--slot);border-radius:5px;border:1px solid #495056;background:#14191f;
+}
+.opening-slots > span {color:#a6aeb4;background:#14191f80;border-color:#343b41}
+.opening-slots kbd {position:absolute;top:2px;left:4px;font:600 12px system-ui}
+.opening-slots svg {margin:5px 0 0 5px}
+.opening-slots [aria-pressed=true] {border-color:#f7d58d;box-shadow:inset 0 0 0 1px #af8951;color:#ffe1a3;background:#413426}
+.opening-slots [aria-pressed=true]::after {content:"";position:absolute;right:3px;bottom:3px;border:4px solid transparent;border-right-color:currentColor;border-bottom-color:currentColor}
+.opening-slots [aria-disabled=true] svg {opacity:.45}
+.opening-slots [role=tooltip] {display:none;position:absolute;bottom:calc(100% + 42px);white-space:nowrap; padding:8px 12px;background:#14191f;border:1px solid #af8951;border-radius:4px;color:#f2e8d4}
+.opening-slots button:is(:hover,:focus-visible) [role=tooltip] {display:block}
+.opening-shortcuts {gap:6px}
+.opening-shortcuts button {height:36px;color:#e5c688}
+.opening-belt button:is(:hover,:focus-visible) {outline:2px solid #f6d990;outline-offset:1px}
+.opening-belt button[aria-disabled=true] {cursor:not-allowed}
+.opening-end,.opening-party {width:88px;height:88px;justify-content:center;text-align:center}
+.opening-party {color:#d8cbb1}
+.opening-end {padding:8px;border-radius:50%;background:linear-gradient(#304d61,#182438);border:1px solid #dfb46f;font: bold 16px Georgia,serif}
+.opening-end:disabled {background:#242b31;color:#c2c6cb;border-color:#53585c}
+.opening-rail {max-height:calc(100% - 94px);overflow-y:auto;scrollbar-width:none;padding:6px 18px 6px 4px}
+.opening-rail button[aria-pressed] {width:76px;height:94px}
+.opening-rail button[aria-pressed=true] {box-shadow:0 0 0 1px #f7d58d}
+.opening-rail button:not([aria-pressed]) {height:36px;width:36px;right:-26px}
+.opening-rail button:not([aria-pressed]) svg {width:16px;height:16px}
+.opening-flag {position:absolute;z-index:11;top:0;left:50%;transform:translateX(-50%);white-space:nowrap;background:#14191f;color:#f7d58d;border-radius:4px;padding:1px 5px;font:600 12px system-ui}
+.opening-flag.away {color:#ccd0d5}
+button[data-linked=true] {outline:2px solid #8dceaa;outline-offset:-2px}
+@media(max-height:630px){
+  .opening-rail button[aria-pressed] {height:88px}
+}
+@media(prefers-reduced-motion:reduce){
+  .opening-rail button,.opening-belt button {transition:none}
+}
+@media(min-width:1600px){
+  .opening-belt {width:900px;height:120px;--slot:54px;font-size:16px}
+}
+@media(max-width:980px){
+  .opening-belt {--slot:40px;width:680px;gap:5px}
+  .opening-resources {font-size:12px}
+  .opening-hero {width:70px}
+}
+@media(max-width:740px){
+  .opening-belt {--slot:36px; height:auto; border-radius:10px; flex-wrap:wrap;justify-content:center}
+  .opening-hero {display:none}
+  .opening-slots {gap:2px}
+  .opening-resources {flex-wrap:wrap;max-width:340px}
+  .opening-target {display:none}
+}

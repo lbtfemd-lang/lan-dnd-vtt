@@ -71,15 +71,17 @@ export function StatusBar() {
       <button
         type="button"
         onClick={recenterCamera}
+        aria-label="Центр"
         className="flex items-center gap-1 border-l border-[#695037] pl-2 text-[#f8eaca] hover:text-[#ffdf8d] transition"
         title="Центрировать камеру на карте"
       >
         <Crosshair className="h-3.5 w-3.5 text-[#e6c48b]" />
-        <span className="hidden xl:inline">Центр</span>
+        <span className="hidden 2xl:inline">Центр</span>
       </button>
       <button
         type="button"
         onClick={toggleAllSecondary}
+        aria-label={panelsHidden ? "Панели" : "Чистая карта"}
         className="flex items-center gap-1 border-l border-[#695037] pl-2 text-[#f8eaca] hover:text-[#ffdf8d] transition"
         title={panelsHidden ? "Вернуть панели" : "Свернуть второстепенные панели"}
       >
@@ -88,7 +90,7 @@ export function StatusBar() {
         ) : (
           <Maximize2 className="h-3.5 w-3.5 text-[#e6c48b]" />
         )}
-        <span className="hidden xl:inline">{panelsHidden ? "Панели" : "Чистая карта"}</span>
+        <span className="hidden 2xl:inline">{panelsHidden ? "Панели" : "Чистая карта"}</span>
       </button>
     </div>
   );

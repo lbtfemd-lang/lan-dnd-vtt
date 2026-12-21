@@ -25,8 +25,8 @@ import {
   canControlToken,
   describeDoorInteraction,
   describeObjectApproach,
+  formatSceneDistance,
   formatTokenHp,
-  formatUnitLabel,
   isEffectiveDm,
   measureDistanceBetweenPoints,
 } from "../lib/tactical";
@@ -73,8 +73,9 @@ export function TokenInspector() {
     : null;
   const diagRule = campaign?.settings.diagonalRule ?? "5-5-5";
 
-  // === Case 1: Door inspection ===
+  // === Case 1: Door inspection (DM panel only; player uses compact door callout next to door on map) ===
   if (inspectedEntity.kind === "door") {
+    if (!effectiveDm) return null;
     const door = walls.find(
       (w) =>
         w.id === inspectedEntity.id &&
@@ -148,7 +149,7 @@ export function TokenInspector() {
             <div>
               От <strong className="text-[#ffdf8d]">{heroToken.name}</strong>:{" "}
               <span className="font-semibold text-[#f8eaca]">
-                {distanceUnits} {formatUnitLabel(activeScene.gridUnit)}
+                {formatSceneDistance(distanceUnits, activeScene)}
               </span>
               {info.needsApproach && (
                 <span className="ml-1.5 text-[#e6c48b]">· требуется подход</span>
@@ -252,10 +253,10 @@ export function TokenInspector() {
             <div>
               От <strong className="text-[#ffdf8d]">{heroToken.name}</strong>:{" "}
               <span className="font-semibold text-[#f8eaca]">
-                {approach.distanceUnits} {formatUnitLabel(activeScene.gridUnit)}
+                {formatSceneDistance(approach.distanceUnits, activeScene)}
               </span>
-              {approach.needsApproach && (
-                <span className="ml-1.5 text-[#e6c48b]">· подход {approach.route?.distanceUnits} {formatUnitLabel(activeScene.gridUnit)}</span>
+              {approach.needsApproach && approach.route && (
+                <span className="ml-1.5 text-[#e6c48b]">· подход {formatSceneDistance(approach.route.distanceUnits, activeScene)}</span>
               )}
             </div>
           )}
@@ -286,7 +287,7 @@ export function TokenInspector() {
     );
   }
 
-  // === Case 2: Token inspection ===
+  // === Case 2: Token inspection (DM uses full corner panel; player uses compact TargetCallout anchored next to target) ===
   const token = tokens.find(
     (t) => t.id === inspectedEntity.id && (effectiveDm || !t.hidden)
   );
@@ -296,6 +297,9 @@ export function TokenInspector() {
     ? actors.find((a) => a.id === token.actorId) ?? null
     : null;
   const isControllable = canControlToken(token, me, viewAsPlayer);
+  if (!effectiveDm && (token.id === targetTokenId || (encounter?.active && !isControllable))) {
+    return null;
+  }
   const inCombat = encounter?.entries.some((e) => e.tokenId === token.id) ?? false;
   const isTarget = targetTokenId === token.id;
   const hpInfo = formatTokenHp(token);
@@ -385,7 +389,7 @@ export function TokenInspector() {
               )}
               {distFromHero !== null && activeScene && (
                 <span className="rounded border border-[#695037] bg-[#100d12] px-1.5 py-0.5 text-[#e6c48b]">
-                  {distFromHero} {formatUnitLabel(activeScene.gridUnit)}
+                  {formatSceneDistance(distFromHero, activeScene)}
                 </span>
               )}
             </div>

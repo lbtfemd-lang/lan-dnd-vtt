@@ -836,7 +836,7 @@ export function CharacterSheetModal() {
                             attackBonus: 4,
                             damageFormula: "1d6+2",
                             damageType: "колющий",
-                            range: "5 см",
+                            range: "1,5 м",
                             description: "",
                           },
                         ],

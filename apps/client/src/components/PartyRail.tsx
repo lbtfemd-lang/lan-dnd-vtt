@@ -1,4 +1,5 @@
 import { Link2, Link2Off } from "lucide-react";
+import { isOpening } from "../demo/opening";
 import { useVttStore } from "../store";
 import {
   formatTokenHp,
@@ -19,6 +20,7 @@ export function PartyRail() {
     encounter,
     viewAsPlayer,
     activeHeroTokenId,
+    openingHighlight,
     partyFollow,
     linkedCompanionIds,
     toolbarCollapsed,
@@ -29,6 +31,7 @@ export function PartyRail() {
     focusLocalCamera,
   } = useVttStore();
 
+  const opening = useVttStore(isOpening);
   const controlledTokens = getControlledTokens(tokens, actors, me, viewAsPlayer);
   if (controlledTokens.length === 0) return null;
 
@@ -36,6 +39,9 @@ export function PartyRail() {
   const encounterView = getVisibleEncounterState(encounter);
   const activeHero =
     controlledTokens.find((t) => t.id === activeHeroTokenId) ?? controlledTokens[0] ?? null;
+  const displayActiveId = !opening && encounterView.active
+    ? (encounterView.activeTokenId ?? activeHero?.id ?? null)
+    : (activeHero?.id ?? null);
 
   const handlePortraitClick = (tok: (typeof controlledTokens)[number]) => {
     const isAlreadyActive = activeHero?.id === tok.id;
@@ -68,13 +74,17 @@ export function PartyRail() {
   return (
     <aside
       aria-label="Отряд"
-      className={`pointer-events-none absolute left-3 z-20 flex flex-col gap-2.5 ${
-        toolbarCollapsed ? "top-14" : "top-[72px]"
+      className={`pointer-events-none absolute z-20 flex flex-col ${
+        effectiveDm
+          ? toolbarCollapsed
+            ? "left-3 top-14"
+            : "left-3 top-[72px]"
+          : opening ? "opening-rail left-[16px] top-[72px]" : "left-[24px] top-[76px]"
       }`}
     >
-      <div className="pointer-events-auto flex max-h-[calc(100vh-235px)] flex-col gap-3 overflow-y-auto overflow-x-visible pr-4 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="pointer-events-auto flex flex-col gap-[12px] overflow-visible pr-3">
         {controlledTokens.map((tok, index) => {
-          const isLeader = activeHero?.id === tok.id;
+          const isLeader = displayActiveId === tok.id;
           const isLinked = !isLeader && partyFollow && linkedCompanionIds.includes(tok.id);
           const nextTok = controlledTokens[index + 1];
           const nextLinked =
@@ -88,33 +98,41 @@ export function PartyRail() {
           const hpPercent = hpInfo.ratio !== null ? Math.round(hpInfo.ratio * 100) : 100;
           const actor = tok.actorId ? actors.find((a) => a.id === tok.actorId) : null;
           const subtitleRole = actor?.stats.charClass || (actor?.kind === "npc" ? "Призыв" : "Герой");
-          const isTurnOwner = Boolean(
-            encounterView.active && !encounterView.isHiddenTurn && encounterView.activeTokenId === tok.id
-          );
 
           return (
             <div key={tok.id} className="relative flex flex-col items-center">
               {/* Top active brass diamond flag */}
-              {isLeader && (
+              {opening && encounterView.active && (
+                encounterView.activeTokenId === tok.id ? <span className="opening-flag">◆ Ход</span> :
+                !encounter?.entries.some(entry => entry.tokenId === tok.id) && <span className="opening-flag away">Вне боя</span>
+              )}
+              {!opening && isLeader && (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -top-1.5 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border border-[#46301e] bg-[#ffe8a6] shadow-[0_0_0_1px_#d8b274]"
+                  className="pointer-events-none absolute -top-1.5 left-1/2 z-10 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border border-[#46301e] bg-[#ffe8a6]"
                 />
               )}
 
               <button
                 type="button"
                 onClick={() => handlePortraitClick(tok)}
+                data-linked={opening && openingHighlight === tok.id || undefined}
+                onMouseEnter={() => opening && useVttStore.setState({openingHighlight: tok.id})}
+                onMouseLeave={() => opening && useVttStore.setState({openingHighlight: null})}
+                onFocus={() => opening && useVttStore.setState({openingHighlight: tok.id})}
+                onBlur={() => opening && useVttStore.setState({openingHighlight: null})}
                 aria-label={`${tok.name} · ${hpInfo.text}`}
                 aria-pressed={isLeader}
                 title={`${tok.name} · ${subtitleRole} · ${hpInfo.text}${
                   isLeader ? " (нажмите ещё раз, чтобы открыть лист)" : ""
                 }`}
-                className={`group relative block h-[82px] w-[68px] xl:h-[96px] xl:w-[78px] 2xl:h-[116px] 2xl:w-[94px] overflow-hidden p-[3px] transition ${
-                  isLeader ? "vtt-brass-card vtt-brass-card-active" : "vtt-brass-card hover:brightness-110"
+                className={`group relative block h-[112px] w-[86px] overflow-hidden p-[3px] transition-[filter,border-color] duration-150 ${
+                  isLeader
+                    ? "vtt-brass-card vtt-brass-card-active"
+                    : "vtt-brass-card opacity-90 brightness-[0.88] hover:opacity-100 hover:brightness-105"
                 }`}
               >
-                <div className="relative h-full w-full overflow-hidden rounded-t-[42px] rounded-b-[4px] bg-[#1a151c]">
+                <div className="relative h-full w-full overflow-hidden rounded-t-[39px] rounded-b-[4px] bg-[#1a151c]">
                   {tok.imageUrl ? (
                     <img
                       src={tok.imageUrl}
@@ -123,7 +141,7 @@ export function PartyRail() {
                     />
                   ) : (
                     <div
-                      className="vtt-serif flex h-full w-full items-center justify-center text-lg font-bold text-[#f8eaca]"
+                      className="vtt-serif flex h-full w-full items-center justify-center text-lg font-semibold text-[#f8eaca]"
                       style={{
                         background: `radial-gradient(circle at 50% 35%, ${tok.color}aa, #17131a 85%)`,
                       }}
@@ -132,9 +150,9 @@ export function PartyRail() {
                     </div>
                   )}
 
-                  {/* Bottom gradient scrim + HP text + crimson HP gauge */}
+                  {/* Bottom scrim + HP text (min 12px) + crimson HP bar */}
                   <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#0d090e] via-[#100b10e0] to-transparent px-1 pt-4 pb-1">
-                    <div className="text-[11px] xl:text-[12px] 2xl:text-[13px] font-semibold leading-none text-[#f8eaca] drop-shadow">
+                    <div className="text-[12px] font-semibold leading-none tabular-nums text-[#f8eaca]">
                       {hpInfo.exact ? `${hpInfo.current}/${hpInfo.max}` : hpInfo.text}
                     </div>
                     <div
@@ -150,11 +168,11 @@ export function PartyRail() {
                 </div>
               </button>
 
-              {/* Right-side active arrow OR green companion follow toggle */}
+              {/* Right-side active arrow OR green companion follow toggle in Explore */}
               {isLeader ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -right-2 top-1/2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 border-2 border-[#44250f] bg-[#ffde91] shadow-[0_0_0_1px_#ffdf97]"
+                  className="pointer-events-none absolute -right-1.5 top-1/2 z-10 h-3 w-3 -translate-y-1/2 rotate-45 border border-[#44250f] bg-[#ffde91]"
                 />
               ) : (
                 !encounterView.active && (
@@ -164,12 +182,12 @@ export function PartyRail() {
                       e.stopPropagation();
                       toggleLinkedCompanion(tok.id);
                     }}
-                    title={isLinked ? `${tok.name}: идёт с лидером (нажмите, чтобы отцепить)` : `${tok.name}: отдельно (прицепить к лидеру)`}
+                    title={opening && isLinked ? tok.name + " · Следует за лидером (" + activeHero?.name + ")" : isLinked ? `${tok.name}: идёт с лидером (нажмите, чтобы отцепить)` : `${tok.name}: отдельно (прицепить к лидеру)`}
                     aria-label={isLinked ? `Отцепить ${tok.name} от следования` : `Прицепить ${tok.name} к следованию`}
-                    className={`absolute -right-2.5 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full border text-[10px] transition ${
+                    className={`absolute -right-2.5 top-1/2 z-10 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full border text-[10px] transition-colors ${
                       isLinked
-                        ? "border-[#2a6b4d] bg-[#132920] text-[#6bd597] shadow-[0_0_0_1px_#6bd59766]"
-                        : "border-[#695037] bg-[#16151a] text-slate-400 hover:text-[#e6c48b]"
+                        ? "border-[#2a6b4d] bg-[#132920] text-[#6bd597]"
+                        : "border-[#695037] bg-[#16151a] text-[#b5a795] hover:text-[#e6c48b]"
                     }`}
                   >
                     {isLinked ? <Link2 className="h-2.5 w-2.5" /> : <Link2Off className="h-2.5 w-2.5" />}
@@ -177,18 +195,11 @@ export function PartyRail() {
                 )
               )}
 
-              {/* Active combat turn pip */}
-              {isTurnOwner && (
-                <span className="mt-0.5 rounded bg-[#936527]/80 px-1.5 py-[1px] text-[10px] font-semibold text-[#ffdf8d]">
-                  Ход
-                </span>
-              )}
-
               {/* Brass chain link connecting following party cards */}
               {nextLinked && (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute -bottom-3.5 left-1/2 z-10 h-4 w-2 -translate-x-1/2 rounded-full border-2 border-[#b09968] bg-[#21191e] shadow-[0_0_0_2px_#18121a]"
+                  className="pointer-events-none absolute -bottom-3.5 left-1/2 z-10 h-4 w-2 -translate-x-1/2 rounded-full border border-[#b09968] bg-[#21191e]"
                 />
               )}
             </div>
