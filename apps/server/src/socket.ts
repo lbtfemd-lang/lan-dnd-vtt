@@ -53,6 +53,7 @@ import {
   toFogStroke,
   toScene,
   toUserPublic,
+  toAssetUrl,
 } from "./projections.js";
 
 interface UndoCommand {
@@ -102,6 +103,30 @@ function parseEntries(raw: string): EncounterEntry[] {
 export function registerSocketHandlers(io: TypedIO, campaignId: string) {
   const socketSessions = new Map<string, SocketSession>();
   const undoStacks = new Map<string, UndoCommand[]>(); // key: `${sceneId}:${userId}`
+  let ambientState = {
+    assetId: null as string | null,
+    url: null as string | null,
+    title: null as string | null,
+    volume: 0.4,
+    playing: false,
+  };
+
+  const getSfxList = () =>
+    db
+      .select()
+      .from(schema.audioSfx)
+      .where(eq(schema.audioSfx.campaignId, campaignId))
+      .orderBy(asc(schema.audioSfx.sortOrder))
+      .all()
+      .map((r) => ({
+        id: r.id,
+        campaignId: r.campaignId,
+        name: r.name,
+        assetId: r.assetId,
+        url: toAssetUrl(r.assetId) ?? "",
+        volume: r.volume,
+        sortOrder: r.sortOrder,
+      }));
 
   const pushUndo = (sceneId: string, userId: string, cmd: UndoCommand) => {
     const key = `${sceneId}:${userId}`;
@@ -515,6 +540,8 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         fogStrokes: bundle?.fogStrokes ?? [],
         encounter: bundle?.encounter ?? null,
         messages,
+        audioSfx: getSfxList(),
+        ambient: ambientState,
       };
 
       broadcastUsers();
@@ -1112,6 +1139,72 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       }
       cmd.undo();
       return ack({ ok: true, data: { label: cmd.label } });
+    });
+
+    // === Audio Soundboard ===
+
+    socket.on("audio:ambient", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ управляет музыкой" });
+      }
+      ambientState = {
+        assetId: payload.assetId,
+        url: toAssetUrl(payload.assetId),
+        title: payload.title ?? null,
+        volume: Math.max(0, Math.min(1, payload.volume)),
+        playing: payload.playing,
+      };
+      io.to(`campaign:${campaignId}`).emit("audio:ambientChanged", ambientState);
+      return ack({ ok: true, data: ambientState });
+    });
+
+    socket.on("audio:sfxCreate", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ добавляет звуки" });
+      }
+      const id = nanoid(10);
+      const list = getSfxList();
+      db.insert(schema.audioSfx)
+        .values({
+          id,
+          campaignId,
+          name: payload.name.trim().slice(0, 40) || "Звук",
+          assetId: payload.assetId,
+          volume: Math.max(0, Math.min(1, payload.volume ?? 0.7)),
+          sortOrder: list.length,
+        })
+        .run();
+      const updated = getSfxList();
+      io.to(`campaign:${campaignId}`).emit("audio:sfxUpdated", updated);
+      return ack({ ok: true, data: updated.find((s) => s.id === id)! });
+    });
+
+    socket.on("audio:sfxDelete", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ удаляет звуки" });
+      }
+      db.delete(schema.audioSfx).where(eq(schema.audioSfx.id, payload.id)).run();
+      io.to(`campaign:${campaignId}`).emit("audio:sfxUpdated", getSfxList());
+      return ack({ ok: true, data: { id: payload.id } });
+    });
+
+    socket.on("audio:sfxPlay", (payload) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") return;
+      const item = db
+        .select()
+        .from(schema.audioSfx)
+        .where(eq(schema.audioSfx.id, payload.id))
+        .get();
+      if (!item) return;
+      io.to(`campaign:${campaignId}`).emit("audio:sfxPlayed", {
+        url: toAssetUrl(item.assetId) ?? "",
+        name: item.name,
+        volume: item.volume,
+      });
     });
 
     // === Actors (Character Sheets & Monster Templates) ===

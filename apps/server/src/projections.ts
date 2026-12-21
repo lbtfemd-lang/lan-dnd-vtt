@@ -73,6 +73,8 @@ export function toScene(row: SceneRow): Scene {
     globalLight: row.globalLight,
     ambientColor: row.ambientColor,
     ambientDarkness: row.ambientDarkness,
+    ambientAudioAssetId: row.ambientAudioAssetId ?? null,
+    ambientVolume: row.ambientVolume ?? 0.4,
   };
 }
 

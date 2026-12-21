@@ -6,6 +6,7 @@ import { useVttStore } from "../store";
 export function TokenInspector() {
   const {
     me,
+    users,
     activeScene,
     tokens,
     actors,
@@ -245,6 +246,59 @@ export function TokenInspector() {
                 className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-amber-200"
               />
             </label>
+          </div>
+
+          {/* Bar mode & ownership */}
+          <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/50 p-2 text-[10px]">
+            <label className="block text-slate-400">
+              Видимость HP для игроков
+              <select
+                value={token.barMode}
+                onChange={(e) =>
+                  void updateToken({
+                    id: token.id,
+                    barMode: e.target.value as typeof token.barMode,
+                  })
+                }
+                className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-xs text-slate-100"
+              >
+                <option value="none">Скрыто</option>
+                <option value="public_bar">Статус (здоров/ранен)</option>
+                <option value="public_exact">Точные цифры</option>
+                <option value="owner">Только владелец</option>
+              </select>
+            </label>
+            {users.filter((u) => u.role === "player").length > 0 && (
+              <div>
+                <div className="text-slate-400 mb-1">Кто может двигать (пусто = все)</div>
+                <div className="flex flex-wrap gap-1">
+                  {users
+                    .filter((u) => u.role === "player")
+                    .map((u) => {
+                      const checked = token.controlledByUserIds.includes(u.id);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            const next = checked
+                              ? token.controlledByUserIds.filter((id) => id !== u.id)
+                              : [...token.controlledByUserIds, u.id];
+                            void updateToken({ id: token.id, controlledByUserIds: next });
+                          }}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                            checked
+                              ? "border-sky-400 bg-sky-500/20 text-sky-200"
+                              : "border-slate-700 bg-slate-900 text-slate-400"
+                          }`}
+                        >
+                          {u.name}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex gap-1.5 pt-1 border-t border-slate-800">

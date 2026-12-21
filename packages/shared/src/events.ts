@@ -25,6 +25,8 @@ import {
   UserRoleSchema,
   WallKindSchema,
   WallSchema,
+  type AudioAmbientState,
+  type AudioSfx,
   type CampaignPublic,
   type ChatMessage,
   type Drawing,
@@ -78,6 +80,8 @@ export const SceneUpdatePayloadSchema = z.object({
   globalLight: z.boolean().optional(),
   ambientColor: z.string().optional(),
   ambientDarkness: z.number().min(0).max(1).optional(),
+  ambientAudioAssetId: z.string().nullable().optional(),
+  ambientVolume: z.number().min(0).max(1).optional(),
 });
 
 export const TokenCreatePayloadSchema = z.object({
@@ -263,6 +267,8 @@ export type SessionSnapshot = {
   fogStrokes: FogStroke[];
   encounter: Encounter | null;
   messages: ChatMessage[];
+  audioSfx: AudioSfx[];
+  ambient: AudioAmbientState;
 };
 
 export interface ClientToServerEvents {
@@ -387,6 +393,19 @@ export interface ClientToServerEvents {
     payload: { sceneId: string },
     ack: (res: AckResponse<{ label: string }>) => void
   ) => void;
+  "audio:ambient": (
+    payload: { assetId: string | null; title?: string | null; volume: number; playing: boolean },
+    ack: (res: AckResponse<AudioAmbientState>) => void
+  ) => void;
+  "audio:sfxCreate": (
+    payload: { name: string; assetId: string; volume?: number },
+    ack: (res: AckResponse<AudioSfx>) => void
+  ) => void;
+  "audio:sfxDelete": (
+    payload: { id: string },
+    ack: (res: AckResponse<{ id: string }>) => void
+  ) => void;
+  "audio:sfxPlay": (payload: { id: string }) => void;
   "chat:send": (
     payload: z.infer<typeof ChatSendPayloadSchema>,
     ack: (res: AckResponse<ChatMessage>) => void
@@ -429,6 +448,9 @@ export interface ServerToClientEvents {
   "chat:message": (message: ChatMessage) => void;
   "camera:pinged": (payload: { sceneId: string; x: number; y: number; color: string; name: string }) => void;
   "camera:pulled": (payload: { sceneId: string; x: number; y: number }) => void;
+  "audio:ambientChanged": (state: AudioAmbientState) => void;
+  "audio:sfxUpdated": (items: AudioSfx[]) => void;
+  "audio:sfxPlayed": (payload: { url: string; name: string; volume: number }) => void;
   "toast:error": (message: string) => void;
   "toast:info": (message: string) => void;
 }

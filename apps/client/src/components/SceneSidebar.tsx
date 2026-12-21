@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
 import {
   BrickWall,
+  Database,
   DoorClosed,
   Eraser,
   Eye,
   EyeOff,
   Flame,
+  Grid,
   Hand,
   LogOut,
   Map as MapIcon,
@@ -34,6 +36,7 @@ const DM_TOOLS: { id: ToolMode; label: string; icon: typeof MousePointer2 }[] = 
   { id: "door", label: "Дверь", icon: DoorClosed },
   { id: "fogReveal", label: "Открыть", icon: Eye },
   { id: "fogHide", label: "Скрыть", icon: EyeOff },
+  { id: "calibrate", label: "Калибровка", icon: Grid },
 ];
 
 const TEMPLATE_KINDS: { id: TemplateKind; label: string }[] = [
@@ -242,19 +245,39 @@ export function SceneSidebar() {
             {scenes.map((s) => {
               const active = s.id === activeScene?.id;
               return (
-                <button
-                  key={s.id}
-                  type="button"
-                  disabled={!isDm}
-                  onClick={() => isDm && void switchScene(s.id)}
-                  className={`w-full rounded-lg border px-2.5 py-1.5 text-left text-xs truncate transition ${
-                    active
-                      ? "border-amber-500/50 bg-amber-500/10 text-amber-200 font-medium"
-                      : "border-slate-800 bg-slate-950/40 text-slate-300 hover:border-slate-700 disabled:hover:border-slate-800"
-                  }`}
-                >
-                  {s.name}
-                </button>
+                <div key={s.id} className="flex gap-1">
+                  <button
+                    type="button"
+                    disabled={!isDm}
+                    onClick={() => isDm && void switchScene(s.id)}
+                    className={`flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-left text-xs truncate transition ${
+                      active
+                        ? "border-amber-500/50 bg-amber-500/10 text-amber-200 font-medium"
+                        : "border-slate-800 bg-slate-950/40 text-slate-300 hover:border-slate-700 disabled:hover:border-slate-800"
+                    }`}
+                  >
+                    {s.name}
+                  </button>
+                  {isDm && users.some((u) => u.role === "player" && u.online) && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) void switchScene(s.id, [e.target.value]);
+                      }}
+                      className="w-6 shrink-0 rounded-lg border border-slate-800 bg-slate-950 text-[10px] text-slate-400"
+                      title="Отправить отдельного игрока на эту сцену"
+                    >
+                      <option value="">→</option>
+                      {users
+                        .filter((u) => u.role === "player")
+                        .map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -377,6 +400,19 @@ export function SceneSidebar() {
                       className="w-full accent-amber-500"
                     />
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pin = window.prompt("Введите PIN ДМа для скачивания бэкапа SQLite:", "1234");
+                      if (!pin) return;
+                      window.open(`/api/backup/db?pin=${encodeURIComponent(pin)}`, "_blank");
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+                  >
+                    <Database className="h-3 w-3" />
+                    Бэкап SQLite
+                  </button>
                 </div>
               )}
             </>

@@ -458,7 +458,12 @@ export function VttCanvas() {
         return;
       }
 
-      if (state.tool === "template" || state.tool === "fogReveal" || state.tool === "fogHide") {
+      if (
+        state.tool === "template" ||
+        state.tool === "fogReveal" ||
+        state.tool === "fogHide" ||
+        state.tool === "calibrate"
+      ) {
         shapeStart = pt;
         el.setPointerCapture(e.pointerId);
         return;
@@ -549,18 +554,19 @@ export function VttCanvas() {
         return;
       }
 
-      if ((state.tool === "fogReveal" || state.tool === "fogHide") && shapeStart && overlay) {
+      if ((state.tool === "fogReveal" || state.tool === "fogHide" || state.tool === "calibrate") && shapeStart && overlay) {
         const rx = Math.min(shapeStart.x, pt.x);
         const ry = Math.min(shapeStart.y, pt.y);
         const rw = Math.abs(pt.x - shapeStart.x);
         const rh = Math.abs(pt.y - shapeStart.y);
         overlay.clear();
+        const c = state.tool === "fogReveal" ? 0x22c55e : state.tool === "calibrate" ? 0x38bdf8 : 0xef4444;
         overlay.rect(rx, ry, rw, rh).fill({
-          color: state.tool === "fogReveal" ? 0x22c55e : 0xef4444,
+          color: c,
           alpha: 0.25,
         });
         overlay.rect(rx, ry, rw, rh).stroke({
-          color: state.tool === "fogReveal" ? 0x22c55e : 0xef4444,
+          color: c,
           width: 2,
         });
         return;
@@ -659,6 +665,26 @@ export function VttCanvas() {
             kind: state.tool,
             doorState: state.tool === "door" ? "closed" : null,
           });
+        }
+        return;
+      }
+
+      if (state.tool === "calibrate" && shapeStart && scene) {
+        const rx = Math.min(shapeStart.x, pt.x);
+        const ry = Math.min(shapeStart.y, pt.y);
+        const rw = Math.abs(pt.x - shapeStart.x);
+        const rh = Math.abs(pt.y - shapeStart.y);
+        clearOverlay();
+        const cell = Math.max(16, Math.round((rw + rh) / 2));
+        if (cell >= 16) {
+          void state.updateScene({
+            id: scene.id,
+            gridSize: cell,
+            gridOffsetX: Math.round(((rx % cell) + cell) % cell),
+            gridOffsetY: Math.round(((ry % cell) + cell) % cell),
+          });
+          state.showToast("info", `Сетка откалибрована: ${cell}px`);
+          state.setTool("select");
         }
         return;
       }

@@ -6,9 +6,10 @@ import type { ChatVisibility } from "@vtt/shared";
 const QUICK_DICE = ["1d4", "1d6", "1d8", "1d10", "1d12", "1d20", "1d100"];
 
 export function ChatPanel() {
-  const { messages, sendChat, rollDice, me } = useVttStore();
+  const { messages, users, sendChat, rollDice, me } = useVttStore();
   const [input, setInput] = useState("");
   const [visibility, setVisibility] = useState<ChatVisibility>("public");
+  const [whisperTarget, setWhisperTarget] = useState<string>("");
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -20,31 +21,38 @@ export function ChatPanel() {
     const text = input.trim();
     if (!text) return;
     setInput("");
-    await sendChat(text, visibility);
+    const rec = visibility === "whisper" ? whisperTarget || null : null;
+    await sendChat(text, visibility, rec);
   };
+
+  const otherUsers = users.filter((u) => u.id !== me?.id);
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-slate-800 px-3.5 py-2">
-        <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
-          <Dices className="h-3.5 w-3.5 text-amber-400" />
-          Лог и броски
-        </div>
-        {me?.role === "dm" && (
-          <button
-            type="button"
-            onClick={() => setVisibility((v) => (v === "dm" ? "public" : "dm"))}
-            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-              visibility === "dm"
-                ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                : "bg-slate-800 text-slate-400 border border-slate-700 hover:text-slate-200"
-            }`}
-            title="Режим скрытого броска/сообщения"
-          >
-            <EyeOff className="h-3 w-3" />
-            {visibility === "dm" ? "Только ДМ" : "Общий"}
-          </button>
-        )}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+        <select
+          value={visibility === "whisper" ? `w:${whisperTarget}` : visibility}
+          onChange={(e) => {
+            const val = e.target.value;
+            if (val.startsWith("w:")) {
+              setVisibility("whisper");
+              setWhisperTarget(val.slice(2));
+            } else {
+              setVisibility(val as ChatVisibility);
+              setWhisperTarget("");
+            }
+          }}
+          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 focus:border-amber-500 focus:outline-none"
+        >
+          <option value="public">Видимость: Общий</option>
+          <option value="dm">Видимость: Только ДМ</option>
+          {otherUsers.map((u) => (
+            <option key={u.id} value={`w:${u.id}`}>
+              Шёпот → {u.name}
+            </option>
+          ))}
+        </select>
+        {visibility === "dm" && <EyeOff className="h-3.5 w-3.5 shrink-0 text-amber-400" />}
       </div>
 
       {/* Messages */}
@@ -62,6 +70,8 @@ export function ChatPanel() {
             className={`rounded-xl border p-2.5 text-xs ${
               m.visibility === "dm"
                 ? "border-amber-500/35 bg-amber-500/10"
+                : m.visibility === "whisper"
+                ? "border-purple-500/35 bg-purple-500/10"
                 : "border-slate-800 bg-slate-950/60"
             }`}
           >
@@ -72,6 +82,9 @@ export function ChatPanel() {
               <span className="text-[10px] text-slate-500 flex items-center gap-1">
                 {m.visibility === "dm" && (
                   <span className="rounded bg-amber-500/20 px-1 text-amber-300">DM</span>
+                )}
+                {m.visibility === "whisper" && (
+                  <span className="rounded bg-purple-500/20 px-1 text-purple-300">Шёпот</span>
                 )}
                 {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               </span>
@@ -114,7 +127,7 @@ export function ChatPanel() {
             <button
               key={d}
               type="button"
-              onClick={() => void rollDice(d, undefined, visibility)}
+              onClick={() => void rollDice(d, undefined, visibility, visibility === "whisper" ? whisperTarget || null : null)}
               className="rounded-lg border border-slate-700/80 bg-slate-800/70 py-1 text-[11px] font-mono text-slate-200 hover:border-amber-500/50 hover:bg-slate-800 transition"
             >
               {d}
@@ -122,7 +135,7 @@ export function ChatPanel() {
           ))}
           <button
             type="button"
-            onClick={() => void rollDice("2d20kh1", "Преим.", visibility)}
+            onClick={() => void rollDice("2d20kh1", "Преим.", visibility, visibility === "whisper" ? whisperTarget || null : null)}
             className="rounded-lg border border-emerald-700/60 bg-emerald-950/50 py-1 text-[10px] font-medium text-emerald-300 hover:bg-emerald-900/50 transition"
           >
             Преим.
@@ -130,7 +143,7 @@ export function ChatPanel() {
         </div>
         <button
           type="button"
-          onClick={() => void rollDice("2d20kl1", "Помеха", visibility)}
+          onClick={() => void rollDice("2d20kl1", "Помеха", visibility, visibility === "whisper" ? whisperTarget || null : null)}
           className="w-full rounded-lg border border-rose-700/60 bg-rose-950/40 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-900/40 transition"
         >
           Помеха (2d20kl1)

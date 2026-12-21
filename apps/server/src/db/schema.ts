@@ -64,6 +64,8 @@ export const scenes = sqliteTable("scenes", {
   globalLight: integer("global_light", { mode: "boolean" }).notNull().default(true),
   ambientColor: text("ambient_color").notNull().default("#0b0f1a"),
   ambientDarkness: real("ambient_darkness").notNull().default(0.65),
+  ambientAudioAssetId: text("ambient_audio_asset_id"),
+  ambientVolume: real("ambient_volume").notNull().default(0.4),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
@@ -185,6 +187,17 @@ export const fogStrokes = sqliteTable("fog_strokes", {
   width: real("width").notNull(),
   height: real("height").notNull(),
   createdAt: integer("created_at").notNull(),
+});
+
+export const audioSfx = sqliteTable("audio_sfx", {
+  id: text("id").primaryKey(),
+  campaignId: text("campaign_id")
+    .notNull()
+    .references(() => campaigns.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  assetId: text("asset_id").notNull(),
+  volume: real("volume").notNull().default(0.7),
+  sortOrder: integer("sort_order").notNull().default(0),
 });
 
 export const fogExplored = sqliteTable(

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { io, type Socket } from "socket.io-client";
+import { audioEngine } from "./lib/audio";
 import type {
   Actor,
   ActorKind,
@@ -7,6 +8,8 @@ import type {
   ActorVisibility,
   AssetKind,
   AssetPublic,
+  AudioAmbientState,
+  AudioSfx,
   CampaignPublic,
   ChatMessage,
   ChatVisibility,
@@ -37,8 +40,9 @@ export type ToolMode =
   | "template"
   | "draw"
   | "fogReveal"
-  | "fogHide";
-export type RightTab = "chat" | "combat" | "actors";
+  | "fogHide"
+  | "calibrate";
+export type RightTab = "chat" | "combat" | "actors" | "audio";
 export type TemplateKind = "circle" | "cone" | "cube" | "line";
 
 export interface PingEffect {
@@ -77,6 +81,9 @@ interface VttState {
   encounter: Encounter | null;
   previewPositions: Record<string, { x: number; y: number }>;
   messages: ChatMessage[];
+  audioSfx: AudioSfx[];
+  ambient: AudioAmbientState;
+  localVolume: number;
   pings: PingEffect[];
   pullRequest: PullRequest | null;
 
@@ -105,12 +112,12 @@ interface VttState {
   clearToast: () => void;
   showToast: (type: "error" | "info", text: string) => void;
 
-  sendChat: (content: string, visibility?: ChatVisibility) => Promise<void>;
-  rollDice: (formula: string, label?: string, visibility?: ChatVisibility) => Promise<void>;
+  sendChat: (content: string, visibility?: ChatVisibility, recipientUserId?: string | null) => Promise<void>;
+  rollDice: (formula: string, label?: string, visibility?: ChatVisibility, recipientUserId?: string | null) => Promise<void>;
 
   createScene: (name: string, backgroundAssetId?: string | null, width?: number, height?: number) => Promise<Scene | null>;
   updateScene: (patch: { id: string } & Partial<Scene>) => Promise<void>;
-  switchScene: (sceneId: string) => Promise<void>;
+  switchScene: (sceneId: string, userIds?: string[]) => Promise<void>;
 
   createToken: (payload: {
     name: string;
@@ -181,6 +188,12 @@ interface VttState {
   resetFog: () => Promise<void>;
   undoLast: () => Promise<void>;
 
+  setLocalVolume: (vol: number) => void;
+  setAmbient: (payload: { assetId: string | null; title?: string | null; volume: number; playing: boolean }) => Promise<void>;
+  createSfx: (name: string, assetId: string, volume?: number) => Promise<void>;
+  deleteSfx: (id: string) => Promise<void>;
+  playSfx: (id: string) => void;
+
   pingCamera: (x: number, y: number) => void;
   pullCamera: (x: number, y: number) => void;
   uploadAsset: (file: File, kind: AssetKind) => Promise<AssetPublic | null>;
@@ -204,6 +217,8 @@ function applySnapshot(set: (partial: Partial<VttState>) => void, snap: SessionS
     fogStrokes: snap.fogStrokes,
     encounter: snap.encounter,
     messages: snap.messages,
+    audioSfx: snap.audioSfx,
+    ambient: snap.ambient,
     previewPositions: {},
     selectedTokenId: null,
     joining: false,
@@ -230,6 +245,9 @@ export const useVttStore = create<VttState>((set, get) => ({
   encounter: null,
   previewPositions: {},
   messages: [],
+  audioSfx: [],
+  ambient: { assetId: null, url: null, title: null, volume: 0.4, playing: false },
+  localVolume: 0.8,
   pings: [],
   pullRequest: null,
 
@@ -424,6 +442,17 @@ export const useVttStore = create<VttState>((set, get) => ({
         set({ pullRequest: { ...payload, nonce: Date.now() } });
       });
 
+      socket.on("audio:ambientChanged", (ambient) => {
+        set({ ambient });
+        audioEngine.applyAmbient(ambient.url, ambient.volume, ambient.playing);
+      });
+
+      socket.on("audio:sfxUpdated", (audioSfx) => set({ audioSfx }));
+
+      socket.on("audio:sfxPlayed", ({ url, volume }) => {
+        audioEngine.playSfx(url, volume);
+      });
+
       socket.on("toast:error", (msg) => get().showToast("error", msg));
       socket.on("toast:info", (msg) => get().showToast("info", msg));
 
@@ -488,18 +517,18 @@ export const useVttStore = create<VttState>((set, get) => ({
     set({ pullRequest: { sceneId: scene.id, x, y, nonce: Date.now() } });
   },
 
-  sendChat: async (content, visibility = "public") => {
+  sendChat: async (content, visibility = "public", recipientUserId = null) => {
     const socket = get().socket;
     if (!socket) return;
-    socket.emit("chat:send", { content, visibility }, (res) => {
+    socket.emit("chat:send", { content, visibility, recipientUserId }, (res) => {
       if (!res.ok) get().showToast("error", res.error);
     });
   },
 
-  rollDice: async (formula, label, visibility = "public") => {
+  rollDice: async (formula, label, visibility = "public", recipientUserId = null) => {
     const socket = get().socket;
     if (!socket) return;
-    socket.emit("dice:roll", { formula, label, visibility }, (res) => {
+    socket.emit("dice:roll", { formula, label, visibility, recipientUserId }, (res) => {
       if (!res.ok) get().showToast("error", res.error);
     });
   },
@@ -531,10 +560,10 @@ export const useVttStore = create<VttState>((set, get) => ({
     });
   },
 
-  switchScene: async (sceneId) => {
+  switchScene: async (sceneId, userIds) => {
     const socket = get().socket;
     if (!socket) return;
-    socket.emit("scene:setActive", { sceneId }, (res) => {
+    socket.emit("scene:setActive", { sceneId, userIds }, (res) => {
       if (!res.ok) get().showToast("error", res.error);
     });
   },
@@ -814,6 +843,34 @@ export const useVttStore = create<VttState>((set, get) => ({
       }
       get().showToast("info", `Отменено: ${res.data.label}`);
     });
+  },
+
+  setLocalVolume: (vol) => {
+    audioEngine.setLocalVolume(vol);
+    audioEngine.resumeIfNeeded();
+    set({ localVolume: vol });
+  },
+
+  setAmbient: async (payload) => {
+    get().socket?.emit("audio:ambient", payload, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  createSfx: async (name, assetId, volume = 0.75) => {
+    get().socket?.emit("audio:sfxCreate", { name, assetId, volume }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  deleteSfx: async (id) => {
+    get().socket?.emit("audio:sfxDelete", { id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  playSfx: (id) => {
+    get().socket?.emit("audio:sfxPlay", { id });
   },
 
   pingCamera: (x, y) => {

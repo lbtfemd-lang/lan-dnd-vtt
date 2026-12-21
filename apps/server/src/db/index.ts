@@ -82,6 +82,8 @@ export function initDatabase(): { campaignId: string } {
       global_light INTEGER NOT NULL DEFAULT 1,
       ambient_color TEXT NOT NULL DEFAULT '#0b0f1a',
       ambient_darkness REAL NOT NULL DEFAULT 0.65,
+      ambient_audio_asset_id TEXT,
+      ambient_volume REAL NOT NULL DEFAULT 0.4,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -190,6 +192,15 @@ export function initDatabase(): { campaignId: string } {
       created_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS audio_sfx (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      asset_id TEXT NOT NULL,
+      volume REAL NOT NULL DEFAULT 0.7,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS fog_explored (
       scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -197,6 +208,15 @@ export function initDatabase(): { campaignId: string } {
       PRIMARY KEY (scene_id, user_id)
     );
   `);
+
+  // Safe additive migrations for existing DB files
+  const sceneCols = sqlite.pragma("table_info(scenes)") as { name: string }[];
+  if (!sceneCols.some((c) => c.name === "ambient_audio_asset_id")) {
+    sqlite.exec("ALTER TABLE scenes ADD COLUMN ambient_audio_asset_id TEXT");
+  }
+  if (!sceneCols.some((c) => c.name === "ambient_volume")) {
+    sqlite.exec("ALTER TABLE scenes ADD COLUMN ambient_volume REAL NOT NULL DEFAULT 0.4");
+  }
 
   const existing = db.select().from(schema.campaigns).limit(1).get();
   if (existing) {

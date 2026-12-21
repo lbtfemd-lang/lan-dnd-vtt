@@ -7,7 +7,7 @@ import fastifyStatic from "@fastify/static";
 import { Server } from "socket.io";
 import type { ClientToServerEvents, ServerToClientEvents } from "@vtt/shared";
 import { config, getLanUrls } from "./env.js";
-import { initDatabase } from "./db/index.js";
+import { initDatabase, sqlite } from "./db/index.js";
 import { registerAssetRoutes } from "./assets.js";
 import { registerSocketHandlers } from "./socket.js";
 
@@ -24,6 +24,20 @@ async function main() {
     campaignId,
     lanUrls: getLanUrls(config.port),
   }));
+
+  app.get<{ Querystring: { pin?: string } }>("/api/backup/db", async (req, reply) => {
+    if (req.query.pin !== config.dmPin) {
+      return reply.code(403).send({ error: "Неверный PIN ДМа" });
+    }
+    const backupName = `vtt-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.sqlite`;
+    const backupPath = path.join(config.dataDir, backupName);
+    await sqlite.backup(backupPath);
+    const data = fs.readFileSync(backupPath);
+    fs.unlinkSync(backupPath);
+    reply.header("Content-Disposition", `attachment; filename="${backupName}"`);
+    reply.type("application/x-sqlite3");
+    return reply.send(data);
+  });
 
   registerAssetRoutes(app, campaignId);
 

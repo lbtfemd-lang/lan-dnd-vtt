@@ -99,6 +99,8 @@ export const SceneSchema = z.object({
   globalLight: z.boolean(),
   ambientColor: z.string(),
   ambientDarkness: z.number(),
+  ambientAudioAssetId: z.string().nullable().default(null),
+  ambientVolume: z.number().default(0.4),
 });
 export type Scene = z.infer<typeof SceneSchema>;
 
@@ -174,6 +176,26 @@ export const FogStrokeSchema = z.object({
   createdAt: z.number(),
 });
 export type FogStroke = z.infer<typeof FogStrokeSchema>;
+
+export const AudioSfxSchema = z.object({
+  id: z.string(),
+  campaignId: z.string(),
+  name: z.string(),
+  assetId: z.string(),
+  url: z.string(),
+  volume: z.number().min(0).max(1),
+  sortOrder: z.number(),
+});
+export type AudioSfx = z.infer<typeof AudioSfxSchema>;
+
+export const AudioAmbientStateSchema = z.object({
+  assetId: z.string().nullable(),
+  url: z.string().nullable(),
+  title: z.string().nullable(),
+  volume: z.number().min(0).max(1),
+  playing: z.boolean(),
+});
+export type AudioAmbientState = z.infer<typeof AudioAmbientStateSchema>;
 
 export const EncounterEntrySchema = z.object({
   id: z.string(),
