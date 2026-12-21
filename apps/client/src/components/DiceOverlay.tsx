@@ -48,7 +48,7 @@ export function DiceOverlay() {
   if (!visual) return null;
 
   return (
-    <div className="vtt-glass vtt-pop pointer-events-none absolute top-4 right-4 z-30 flex items-center gap-3.5 rounded-2xl px-4 py-3">
+    <div className="vtt-pop pointer-events-none absolute bottom-3 right-3 z-10 flex items-center gap-3.5 rounded-2xl border border-white/15 bg-[#12141d]/95 px-4 py-3 shadow-2xl backdrop-blur-md">
       <div
         className={`vtt-dice-anim relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-2xl font-black shadow-lg ${
           visual.isCritSuccess

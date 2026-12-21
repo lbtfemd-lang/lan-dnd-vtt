@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Archive,
   Database,
@@ -40,8 +41,19 @@ export function TopBar() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addingScene, setAddingScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState("");
+  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({ top: 52, right: 12 });
   const mapInputRef = useRef<HTMLInputElement | null>(null);
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null);
   const isDm = me?.role === "dm";
+
+  useEffect(() => {
+    if (!settingsOpen || !settingsBtnRef.current) return;
+    const rect = settingsBtnRef.current.getBoundingClientRect();
+    setPopoverPos({
+      top: rect.bottom + 8,
+      right: Math.max(12, window.innerWidth - rect.right),
+    });
+  }, [settingsOpen]);
 
   const handleUploadMap = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -201,6 +213,7 @@ export function TopBar() {
 
             <div className="relative">
               <button
+                ref={settingsBtnRef}
                 type="button"
                 onClick={() => setSettingsOpen((v) => !v)}
                 className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition ${
@@ -213,118 +226,130 @@ export function TopBar() {
                 <span className="hidden lg:inline">Сцена</span>
               </button>
 
-              {settingsOpen && activeScene && (
-                <div className="vtt-glass vtt-pop absolute right-0 top-10 z-50 w-72 rounded-2xl p-3.5 space-y-3">
-                  <div className="text-xs font-semibold text-amber-200 truncate">
-                    Настройки: {activeScene.name}
-                  </div>
-
-                  <div className="space-y-1.5 text-xs">
-                    <label className="flex items-center justify-between text-slate-200 cursor-pointer">
-                      <span>Туман войны</span>
-                      <input
-                        type="checkbox"
-                        checked={activeScene.fogEnabled}
-                        onChange={(e) => void updateScene({ id: activeScene.id, fogEnabled: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between text-slate-200 cursor-pointer">
-                      <span>Стены и зрение</span>
-                      <input
-                        type="checkbox"
-                        checked={activeScene.lightingEnabled}
-                        onChange={(e) => void updateScene({ id: activeScene.id, lightingEnabled: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between text-slate-200 cursor-pointer">
-                      <span>Общий свет</span>
-                      <input
-                        type="checkbox"
-                        checked={activeScene.globalLight}
-                        onChange={(e) => void updateScene({ id: activeScene.id, globalLight: e.target.checked })}
-                        className="accent-amber-500"
-                      />
-                    </label>
-                  </div>
-
-                  <div className="space-y-2 border-t border-white/10 pt-2.5 text-[11px]">
-                    <select
-                      value={activeScene.weather}
-                      onChange={(e) =>
-                        void updateScene({ id: activeScene.id, weather: e.target.value as typeof activeScene.weather })
-                      }
-                      className="w-full rounded-lg border border-white/10 bg-slate-950/80 px-2.5 py-1.5 text-xs text-slate-100"
+              {settingsOpen &&
+                activeScene &&
+                createPortal(
+                  <>
+                    <div
+                      className="fixed inset-0 z-[85]"
+                      onClick={() => setSettingsOpen(false)}
+                    />
+                    <div
+                      style={{ top: popoverPos.top, right: popoverPos.right }}
+                      className="vtt-pop fixed z-[90] w-72 rounded-2xl border border-white/15 bg-[#12141d] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.8)] space-y-3"
                     >
-                      <option value="none">Погода: нет</option>
-                      <option value="rain">Погода: Дождь</option>
-                      <option value="snow">Погода: Снег</option>
-                      <option value="fog">Погода: Дымка</option>
-                      <option value="embers">Погода: Угли / искры</option>
-                    </select>
-
-                    <div>
-                      <div className="flex justify-between text-slate-400 mb-0.5">
-                        <span>Размер клетки</span>
-                        <span className="font-mono text-slate-200">{activeScene.gridSize} px</span>
+                      <div className="text-xs font-bold text-amber-200 truncate">
+                        Настройки: {activeScene.name}
                       </div>
-                      <input
-                        type="range"
-                        min={30}
-                        max={160}
-                        value={activeScene.gridSize}
-                        onChange={(e) => void updateScene({ id: activeScene.id, gridSize: Number(e.target.value) })}
-                        className="w-full"
-                      />
-                    </div>
 
-                    <div>
-                      <div className="flex justify-between text-slate-400 mb-0.5">
-                        <span>Прозрачность сетки</span>
-                        <span className="font-mono text-slate-200">{Math.round(activeScene.gridOpacity * 100)}%</span>
+                      <div className="space-y-1.5 text-xs">
+                        <label className="flex items-center justify-between text-slate-200 cursor-pointer">
+                          <span>Туман войны</span>
+                          <input
+                            type="checkbox"
+                            checked={activeScene.fogEnabled}
+                            onChange={(e) => void updateScene({ id: activeScene.id, fogEnabled: e.target.checked })}
+                            className="accent-amber-500"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between text-slate-200 cursor-pointer">
+                          <span>Стены и зрение</span>
+                          <input
+                            type="checkbox"
+                            checked={activeScene.lightingEnabled}
+                            onChange={(e) => void updateScene({ id: activeScene.id, lightingEnabled: e.target.checked })}
+                            className="accent-amber-500"
+                          />
+                        </label>
+                        <label className="flex items-center justify-between text-slate-200 cursor-pointer">
+                          <span>Общий свет</span>
+                          <input
+                            type="checkbox"
+                            checked={activeScene.globalLight}
+                            onChange={(e) => void updateScene({ id: activeScene.id, globalLight: e.target.checked })}
+                            className="accent-amber-500"
+                          />
+                        </label>
                       </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(activeScene.gridOpacity * 100)}
-                        onChange={(e) => void updateScene({ id: activeScene.id, gridOpacity: Number(e.target.value) / 100 })}
-                        className="w-full"
-                      />
+
+                      <div className="space-y-2 border-t border-white/10 pt-2.5 text-[11px]">
+                        <select
+                          value={activeScene.weather}
+                          onChange={(e) =>
+                            void updateScene({ id: activeScene.id, weather: e.target.value as typeof activeScene.weather })
+                          }
+                          className="w-full rounded-lg border border-white/10 bg-[#0b0d14] px-2.5 py-1.5 text-xs text-slate-100"
+                        >
+                          <option value="none">Погода: нет</option>
+                          <option value="rain">Погода: Дождь</option>
+                          <option value="snow">Погода: Снег</option>
+                          <option value="fog">Погода: Дымка</option>
+                          <option value="embers">Погода: Угли / искры</option>
+                        </select>
+
+                        <div>
+                          <div className="flex justify-between text-slate-400 mb-0.5">
+                            <span>Размер клетки</span>
+                            <span className="font-mono text-slate-200">{activeScene.gridSize} px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={30}
+                            max={160}
+                            value={activeScene.gridSize}
+                            onChange={(e) => void updateScene({ id: activeScene.id, gridSize: Number(e.target.value) })}
+                            className="w-full"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex justify-between text-slate-400 mb-0.5">
+                            <span>Прозрачность сетки</span>
+                            <span className="font-mono text-slate-200">{Math.round(activeScene.gridOpacity * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round(activeScene.gridOpacity * 100)}
+                            onChange={(e) => void updateScene({ id: activeScene.id, gridOpacity: Number(e.target.value) / 100 })}
+                            className="w-full"
+                          />
+                        </div>
+
+                        {activeScene.fogEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => void resetFog()}
+                            className="w-full rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] text-slate-200 hover:bg-white/10"
+                          >
+                            Сбросить ручной туман
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2.5">
+                        <button
+                          type="button"
+                          onClick={() => downloadBackup("db")}
+                          className="flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] text-slate-200 hover:bg-white/10"
+                        >
+                          <Database className="h-3.5 w-3.5" />
+                          SQLite
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadBackup("zip")}
+                          className="flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] text-slate-200 hover:bg-white/10"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          ZIP
+                        </button>
+                      </div>
                     </div>
-
-                    {activeScene.fogEnabled && (
-                      <button
-                        type="button"
-                        onClick={() => void resetFog()}
-                        className="w-full rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] text-slate-200 hover:bg-white/10"
-                      >
-                        Сбросить ручной туман
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 border-t border-white/10 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => downloadBackup("db")}
-                      className="flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] text-slate-200 hover:bg-white/10"
-                    >
-                      <Database className="h-3.5 w-3.5" />
-                      SQLite
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadBackup("zip")}
-                      className="flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/5 py-1.5 text-[11px] text-slate-200 hover:bg-white/10"
-                    >
-                      <Archive className="h-3.5 w-3.5" />
-                      ZIP
-                    </button>
-                  </div>
-                </div>
-              )}
+                  </>,
+                  document.body
+                )}
             </div>
 
             <button

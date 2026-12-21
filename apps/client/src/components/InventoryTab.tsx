@@ -1,14 +1,25 @@
 import { useState } from "react";
 import {
   ArrowRightLeft,
+  Axe,
   Backpack,
+  Crosshair,
+  Crown,
+  Flame,
   FlaskConical,
+  Gem,
+  Hammer,
+  KeyRound,
+  Link2,
   Minus,
   Plus,
+  ScrollText,
   Shield,
+  ShieldCheck,
   Sparkles,
   Sword,
   Trash2,
+  UtensilsCrossed,
 } from "lucide-react";
 import type { Actor, ActorItem, ActorStats, ItemCategory } from "@vtt/shared";
 import { useVttStore } from "../store";
@@ -48,6 +59,130 @@ const CATEGORY_META: Record<
     accent: "border-l-amber-500/50",
   },
 };
+
+function getItemVisual(item: ActorItem): {
+  icon: typeof Sword;
+  badge: string;
+  accent: string;
+  isPotion: boolean;
+} {
+  const n = item.name.toLowerCase();
+  const isPotion = item.category === "potion" || /зелье|эликсир|настой|флакон/.test(n);
+  if (isPotion) {
+    return {
+      icon: FlaskConical,
+      badge: "bg-rose-500/15 text-rose-300 border-rose-500/35",
+      accent: "border-l-rose-500/80",
+      isPotion: true,
+    };
+  }
+  if (/факел|фонарь|свеч|ламп|огон/.test(n)) {
+    return {
+      icon: Flame,
+      badge: "bg-orange-500/15 text-orange-300 border-orange-500/35",
+      accent: "border-l-orange-500/80",
+      isPotion: false,
+    };
+  }
+  if (/вер[её]вк|цепь|крюк/.test(n)) {
+    return {
+      icon: Link2,
+      badge: "bg-amber-600/15 text-amber-300 border-amber-500/35",
+      accent: "border-l-amber-600/80",
+      isPotion: false,
+    };
+  }
+  if (/рацион|еда|па[её]к|фляг|сыр|мяс|хлеб|вино|эль/.test(n)) {
+    return {
+      icon: UtensilsCrossed,
+      badge: "bg-lime-500/15 text-lime-300 border-lime-500/35",
+      accent: "border-l-lime-500/75",
+      isPotion: false,
+    };
+  }
+  if (/кольц|амулет|медальон|ожерел|кристалл|жемчуг|рубин|амул/.test(n)) {
+    return {
+      icon: Gem,
+      badge: "bg-purple-500/15 text-purple-300 border-purple-500/35",
+      accent: "border-l-purple-500/80",
+      isPotion: false,
+    };
+  }
+  if (/инструмент|отмыч|ключ|замок/.test(n)) {
+    return {
+      icon: KeyRound,
+      badge: "bg-yellow-500/15 text-yellow-300 border-yellow-500/35",
+      accent: "border-l-yellow-500/75",
+      isPotion: false,
+    };
+  }
+  if (/щит|баклер/.test(n)) {
+    return {
+      icon: Shield,
+      badge: "bg-sky-500/15 text-sky-300 border-sky-500/35",
+      accent: "border-l-sky-500/80",
+      isPotion: false,
+    };
+  }
+  if (/доспех|кольчуг|лат|кирас|кожан|шлем|плащ/.test(n)) {
+    return {
+      icon: ShieldCheck,
+      badge: "bg-cyan-500/15 text-cyan-300 border-cyan-500/35",
+      accent: "border-l-cyan-500/80",
+      isPotion: false,
+    };
+  }
+  if (/топор|секир|алебард/.test(n)) {
+    return {
+      icon: Axe,
+      badge: "bg-red-500/15 text-red-300 border-red-500/35",
+      accent: "border-l-red-500/80",
+      isPotion: false,
+    };
+  }
+  if (/молот|булав|палиц|кистен/.test(n)) {
+    return {
+      icon: Hammer,
+      badge: "bg-stone-400/15 text-stone-200 border-stone-400/35",
+      accent: "border-l-stone-400/80",
+      isPotion: false,
+    };
+  }
+  if (/лук|арбалет|стрел|дротик|пращ/.test(n)) {
+    return {
+      icon: Crosshair,
+      badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/35",
+      accent: "border-l-emerald-500/80",
+      isPotion: false,
+    };
+  }
+  if (/меч|клинок|рапир|сабл|кинжал|скимитар|копь|посох/.test(n)) {
+    return {
+      icon: Sword,
+      badge: "bg-red-500/15 text-red-300 border-red-500/35",
+      accent: "border-l-red-500/80",
+      isPotion: false,
+    };
+  }
+  if (/книг|свиток|гримуар|карт|записк|журнал/.test(n)) {
+    return {
+      icon: ScrollText,
+      badge: "bg-amber-400/15 text-amber-200 border-amber-400/35",
+      accent: "border-l-amber-400/80",
+      isPotion: false,
+    };
+  }
+  if (/корон|диадем|золотой|реликв/.test(n)) {
+    return {
+      icon: Crown,
+      badge: "bg-yellow-400/15 text-yellow-200 border-yellow-400/35",
+      accent: "border-l-yellow-400/80",
+      isPotion: false,
+    };
+  }
+  const fallback = CATEGORY_META[item.category ?? "gear"];
+  return { icon: fallback.icon, badge: fallback.badge, accent: fallback.accent, isPotion: false };
+}
 
 const QUICK_ITEMS: Omit<ActorItem, "id">[] = [
   { name: "Зелье лечения", quantity: 1, weight: 0.5, notes: "2d4+2 HP", category: "potion", equipped: false, attuned: false },
@@ -222,12 +357,12 @@ export function InventoryTab({
           ) : (
             <div className="flex flex-wrap gap-1.5 max-h-16 overflow-y-auto">
               {equippedItems.map((it) => {
-                const cat = CATEGORY_META[it.category ?? "gear"];
-                const Icon = cat.icon;
+                const vis = getItemVisual(it);
+                const Icon = vis.icon;
                 return (
                   <span
                     key={it.id}
-                    className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${cat.badge}`}
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${vis.badge}`}
                   >
                     <Icon className="h-3 w-3" />
                     {it.name}
@@ -320,15 +455,15 @@ export function InventoryTab({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {filtered.map((it) => {
             const catKey = it.category ?? "gear";
-            const cat = CATEGORY_META[catKey];
-            const Icon = cat.icon;
+            const vis = getItemVisual(it);
+            const Icon = vis.icon;
             return (
               <div
                 key={it.id}
-                className={`flex flex-col gap-2 rounded-2xl border border-white/10 border-l-4 ${cat.accent} bg-black/35 p-3 transition hover:border-white/20`}
+                className={`flex flex-col gap-2 rounded-2xl border border-white/10 border-l-4 ${vis.accent} bg-black/35 p-3 transition hover:border-white/20`}
               >
                 <div className="flex items-start gap-2.5">
-                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${cat.badge}`}>
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${vis.badge}`}>
                     <Icon className="h-4 w-4" />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -429,12 +564,12 @@ export function InventoryTab({
                     {it.attuned ? "Настроено" : "Настроить"}
                   </button>
 
-                  {catKey === "potion" && (
+                  {vis.isPotion && (
                     <button
                       type="button"
                       disabled={it.quantity <= 0}
                       onClick={() => usePotion(it)}
-                      className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-40"
+                      className="rounded-md border border-rose-400/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-40"
                     >
                       Выпить
                     </button>
