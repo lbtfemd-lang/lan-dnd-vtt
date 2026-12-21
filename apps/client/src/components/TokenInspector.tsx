@@ -246,6 +246,15 @@ export function TokenInspector() {
                 className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-amber-200"
               />
             </label>
+            <label className="col-span-2 flex items-center justify-between text-slate-400">
+              <span>Цвет света / токена</span>
+              <input
+                type="color"
+                value={token.lightColor}
+                onChange={(e) => void updateToken({ id: token.id, lightColor: e.target.value })}
+                className="h-5 w-10 cursor-pointer rounded border border-slate-700 bg-slate-900"
+              />
+            </label>
           </div>
 
           {/* Bar mode & ownership */}

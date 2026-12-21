@@ -6,6 +6,7 @@ import { RightPanel } from "./components/RightPanel";
 import { TokenInspector } from "./components/TokenInspector";
 import { CharacterSheetModal } from "./components/CharacterSheetModal";
 import { HandoutModal } from "./components/HandoutModal";
+import { DiceOverlay } from "./components/DiceOverlay";
 
 export function App() {
   const me = useVttStore((s) => s.me);
@@ -22,6 +23,7 @@ export function App() {
       <main className="relative flex-1 min-w-0 h-full overflow-hidden">
         <VttCanvas />
         <TokenInspector />
+        <DiceOverlay />
         {toast && (
           <div
             onClick={clearToast}

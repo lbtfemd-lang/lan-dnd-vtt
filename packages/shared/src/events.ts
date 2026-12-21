@@ -23,6 +23,7 @@ import {
   JournalKindSchema,
   LootItemSchema,
   SceneSchema,
+  SceneWeatherSchema,
   TokenLayerSchema,
   TokenSchema,
   UserPublicSchema,
@@ -86,6 +87,7 @@ export const SceneUpdatePayloadSchema = z.object({
   globalLight: z.boolean().optional(),
   ambientColor: z.string().optional(),
   ambientDarkness: z.number().min(0).max(1).optional(),
+  weather: SceneWeatherSchema.optional(),
   ambientAudioAssetId: z.string().nullable().optional(),
   ambientVolume: z.number().min(0).max(1).optional(),
 });

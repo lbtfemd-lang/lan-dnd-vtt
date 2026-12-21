@@ -78,6 +78,9 @@ export const AssetPublicSchema = z.object({
 });
 export type AssetPublic = z.infer<typeof AssetPublicSchema>;
 
+export const SceneWeatherSchema = z.enum(["none", "rain", "snow", "fog", "embers"]);
+export type SceneWeather = z.infer<typeof SceneWeatherSchema>;
+
 export const SceneSchema = z.object({
   id: z.string(),
   campaignId: z.string(),
@@ -85,6 +88,7 @@ export const SceneSchema = z.object({
   sortOrder: z.number(),
   backgroundAssetId: z.string().nullable(),
   backgroundUrl: z.string().nullable(),
+  backgroundMimeType: z.string().nullable().default(null),
   width: z.number(),
   height: z.number(),
   gridSize: z.number(),
@@ -99,6 +103,7 @@ export const SceneSchema = z.object({
   globalLight: z.boolean(),
   ambientColor: z.string(),
   ambientDarkness: z.number(),
+  weather: SceneWeatherSchema.default("none"),
   ambientAudioAssetId: z.string().nullable().default(null),
   ambientVolume: z.number().default(0.4),
 });

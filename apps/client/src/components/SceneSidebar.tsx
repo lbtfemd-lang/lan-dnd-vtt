@@ -305,7 +305,7 @@ export function SceneSidebar() {
                   <input
                     ref={mapInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,video/webm,video/mp4"
                     className="hidden"
                     onChange={handleUploadMap}
                   />
@@ -315,8 +315,26 @@ export function SceneSidebar() {
                     className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-600 px-2 py-1.5 text-xs text-slate-300 hover:border-amber-500 hover:text-amber-300 transition"
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    Загрузить карту
+                    Карта (IMG/WebM/MP4)
                   </button>
+
+                  <select
+                    value={activeScene.weather}
+                    onChange={(e) =>
+                      void updateScene({
+                        id: activeScene.id,
+                        weather: e.target.value as typeof activeScene.weather,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                    title="Погодный эффект на сцене"
+                  >
+                    <option value="none">Погода: нет</option>
+                    <option value="rain">Погода: Дождь</option>
+                    <option value="snow">Погода: Снег</option>
+                    <option value="fog">Погода: Дымка</option>
+                    <option value="embers">Погода: Угли / искры</option>
+                  </select>
 
                   {/* Fog & Lighting toggles */}
                   <div className="space-y-1 pt-1 border-t border-slate-800/80 text-[11px]">

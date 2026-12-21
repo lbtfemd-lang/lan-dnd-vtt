@@ -64,6 +64,7 @@ export const scenes = sqliteTable("scenes", {
   globalLight: integer("global_light", { mode: "boolean" }).notNull().default(true),
   ambientColor: text("ambient_color").notNull().default("#0b0f1a"),
   ambientDarkness: real("ambient_darkness").notNull().default(0.65),
+  weather: text("weather").notNull().default("none"),
   ambientAudioAssetId: text("ambient_audio_asset_id"),
   ambientVolume: real("ambient_volume").notNull().default(0.4),
   createdAt: integer("created_at").notNull(),

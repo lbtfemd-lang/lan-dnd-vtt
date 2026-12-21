@@ -82,6 +82,7 @@ export function initDatabase(): { campaignId: string } {
       global_light INTEGER NOT NULL DEFAULT 1,
       ambient_color TEXT NOT NULL DEFAULT '#0b0f1a',
       ambient_darkness REAL NOT NULL DEFAULT 0.65,
+      weather TEXT NOT NULL DEFAULT 'none',
       ambient_audio_asset_id TEXT,
       ambient_volume REAL NOT NULL DEFAULT 0.4,
       created_at INTEGER NOT NULL,
@@ -241,6 +242,9 @@ export function initDatabase(): { campaignId: string } {
   }
   if (!sceneCols.some((c) => c.name === "ambient_volume")) {
     sqlite.exec("ALTER TABLE scenes ADD COLUMN ambient_volume REAL NOT NULL DEFAULT 0.4");
+  }
+  if (!sceneCols.some((c) => c.name === "weather")) {
+    sqlite.exec("ALTER TABLE scenes ADD COLUMN weather TEXT NOT NULL DEFAULT 'none'");
   }
 
   const existing = db.select().from(schema.campaigns).limit(1).get();

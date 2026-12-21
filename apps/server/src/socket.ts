@@ -262,6 +262,19 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
     return CampaignSettingsSchema.parse(campaign ? JSON.parse(campaign.settingsJson) : {});
   };
 
+  const getSceneWithMime = (sceneRow: typeof schema.scenes.$inferSelect) => {
+    let mime: string | null = null;
+    if (sceneRow.backgroundAssetId) {
+      const a = db
+        .select()
+        .from(schema.assets)
+        .where(eq(schema.assets.id, sceneRow.backgroundAssetId))
+        .get();
+      mime = a?.mimeType ?? null;
+    }
+    return toScene(sceneRow, mime);
+  };
+
   const buildSceneBundle = (sceneId: string, viewer: { id: string; role: string }) => {
     const sceneRow = db.select().from(schema.scenes).where(eq(schema.scenes.id, sceneId)).get();
     if (!sceneRow) return null;
@@ -286,7 +299,7 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       .get();
 
     return {
-      scene: toScene(sceneRow),
+      scene: getSceneWithMime(sceneRow),
       tokens: tokenRows
         .map((t) => projectTokenForRole(t, viewer))
         .filter((t): t is NonNullable<typeof t> => t !== null),
@@ -599,7 +612,7 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
           settings: CampaignSettingsSchema.parse(JSON.parse(campaign.settingsJson)),
         },
         users: allUsers,
-        scenes: sceneRows.map(toScene),
+        scenes: sceneRows.map((r) => getSceneWithMime(r)),
         activeScene: bundle?.scene ?? null,
         tokens: bundle?.tokens ?? [],
         actors,
@@ -664,7 +677,7 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         .where(eq(schema.scenes.campaignId, campaignId))
         .orderBy(asc(schema.scenes.sortOrder))
         .all()
-        .map(toScene);
+        .map((r) => getSceneWithMime(r));
       io.to(`campaign:${campaignId}`).emit("scene:listUpdated", allScenes);
 
       const created = allScenes.find((s) => s.id === id)!;
@@ -691,7 +704,9 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         .where(eq(schema.scenes.id, id))
         .run();
 
-      const updated = toScene(db.select().from(schema.scenes).where(eq(schema.scenes.id, id)).get()!);
+      const updated = getSceneWithMime(
+        db.select().from(schema.scenes).where(eq(schema.scenes.id, id)).get()!
+      );
       io.to(`campaign:${campaignId}`).emit("scene:updated", updated);
       return ack({ ok: true, data: updated });
     });
@@ -716,6 +731,17 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
           .set({ activeSceneId: targetScene.id, updatedAt: Date.now() })
           .where(eq(schema.campaigns.id, campaignId))
           .run();
+        // Scene playlist: auto-switch ambient audio if assigned to the scene
+        if (targetScene.ambientAudioAssetId) {
+          ambientState = {
+            assetId: targetScene.ambientAudioAssetId,
+            url: toAssetUrl(targetScene.ambientAudioAssetId),
+            title: `Саундтрек: ${targetScene.name}`,
+            volume: targetScene.ambientVolume ?? 0.4,
+            playing: true,
+          };
+          io.to(`campaign:${campaignId}`).emit("audio:ambientChanged", ambientState);
+        }
       }
 
       for (const [sockId, s] of socketSessions.entries()) {

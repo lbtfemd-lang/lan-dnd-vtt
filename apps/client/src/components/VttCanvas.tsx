@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
+import { Application, Assets, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import {
   DND_CONDITIONS,
   distanceToSegment,
@@ -120,6 +120,7 @@ export function VttCanvas() {
   const overlayLayerRef = useRef<Graphics | null>(null);
   const rulerTextRef = useRef<Text | null>(null);
   const pingLayerRef = useRef<Graphics | null>(null);
+  const weatherLayerRef = useRef<Graphics | null>(null);
   const textureCacheRef = useRef<Map<string, Texture>>(new Map());
   const cameraInitializedForSceneRef = useRef<string | null>(null);
 
@@ -802,6 +803,7 @@ export function VttCanvas() {
       const wallLayer = new Graphics();
       const overlayLayer = new Graphics();
       const pingLayer = new Graphics();
+      const weatherLayer = new Graphics();
       const rulerText = new Text({
         text: "",
         style: {
@@ -814,7 +816,7 @@ export function VttCanvas() {
       rulerText.anchor.set(0.5);
       rulerText.visible = false;
 
-      world.addChild(bgLayer, gridLayer, drawingLayer, tokenLayer, wallLayer, overlayLayer, pingLayer, rulerText);
+      world.addChild(bgLayer, gridLayer, drawingLayer, tokenLayer, wallLayer, overlayLayer, weatherLayer, pingLayer, rulerText);
       app.stage.addChild(world);
 
       appRef.current = app;
@@ -825,14 +827,57 @@ export function VttCanvas() {
       tokenLayerRef.current = tokenLayer;
       wallLayerRef.current = wallLayer;
       overlayLayerRef.current = overlayLayer;
+      weatherLayerRef.current = weatherLayer;
       pingLayerRef.current = pingLayer;
       rulerTextRef.current = rulerText;
 
-      app.ticker.add(() => {
+      // Weather particles buffer
+      const particles = Array.from({ length: 120 }, () => ({
+        x: Math.random() * 2400,
+        y: Math.random() * 1600,
+        speed: 0.7 + Math.random() * 1.4,
+        size: 1.5 + Math.random() * 3,
+      }));
+
+      app.ticker.add((ticker) => {
+        const dt = ticker.deltaTime;
         const g = pingLayerRef.current;
+        const wg = weatherLayerRef.current;
+        const state = useVttStore.getState();
+        const scene = state.activeScene;
+
+        if (wg && scene) {
+          wg.clear();
+          const wType = scene.weather;
+          if (wType && wType !== "none") {
+            for (const p of particles) {
+              if (wType === "rain") {
+                p.x -= 2.5 * p.speed * dt;
+                p.y += 14 * p.speed * dt;
+                if (p.y > scene.height) { p.y = 0; p.x = Math.random() * scene.width; }
+                if (p.x < 0) p.x = scene.width;
+                wg.moveTo(p.x, p.y).lineTo(p.x - 4, p.y + 18).stroke({ color: 0x93c5fd, width: 1.4, alpha: 0.45 });
+              } else if (wType === "snow") {
+                p.x += Math.sin((Date.now() * 0.001) + p.speed) * 0.8 * dt;
+                p.y += 1.6 * p.speed * dt;
+                if (p.y > scene.height) { p.y = 0; p.x = Math.random() * scene.width; }
+                wg.circle(p.x, p.y, p.size).fill({ color: 0xf8fafc, alpha: 0.55 });
+              } else if (wType === "embers") {
+                p.x += Math.sin((Date.now() * 0.002) + p.size) * 1.0 * dt;
+                p.y -= 2.2 * p.speed * dt;
+                if (p.y < 0) { p.y = scene.height; p.x = Math.random() * scene.width; }
+                wg.circle(p.x, p.y, p.size * 0.85).fill({ color: 0xfb923c, alpha: 0.7 });
+              } else if (wType === "fog") {
+                p.x += 0.35 * p.speed * dt;
+                if (p.x > scene.width) p.x = 0;
+                wg.circle(p.x, p.y % scene.height, 45 + p.size * 18).fill({ color: 0xcbd5e1, alpha: 0.04 });
+              }
+            }
+          }
+        }
+
         if (!g) return;
         g.clear();
-        const state = useVttStore.getState();
         const now = Date.now();
         for (const p of state.pings) {
           if (p.sceneId !== state.activeScene?.id) continue;
@@ -900,20 +945,36 @@ export function VttCanvas() {
 
     if (activeScene.backgroundUrl) {
       const url = activeScene.backgroundUrl;
-      const loadBg = async () => {
-        let tex = textureCacheRef.current.get(url);
-        if (!tex) {
-          tex = await Assets.load<Texture>(url);
-          textureCacheRef.current.set(url, tex);
-        }
-        if (bgLayerRef.current && useVttStore.getState().activeScene?.backgroundUrl === url) {
-          const sprite = new Sprite(tex);
-          sprite.width = activeScene.width;
-          sprite.height = activeScene.height;
-          bgLayerRef.current.addChild(sprite);
-        }
-      };
-      void loadBg();
+      const isVideo = Boolean(activeScene.backgroundMimeType?.startsWith("video/"));
+      if (isVideo) {
+        const video = document.createElement("video");
+        video.src = url;
+        video.loop = true;
+        video.muted = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        void video.play().catch(() => {});
+        const tex = Texture.from(video);
+        const sprite = new Sprite(tex);
+        sprite.width = activeScene.width;
+        sprite.height = activeScene.height;
+        bgLayer.addChild(sprite);
+      } else {
+        const loadBg = async () => {
+          let tex = textureCacheRef.current.get(url);
+          if (!tex) {
+            tex = await Assets.load<Texture>(url);
+            textureCacheRef.current.set(url, tex);
+          }
+          if (bgLayerRef.current && useVttStore.getState().activeScene?.backgroundUrl === url) {
+            const sprite = new Sprite(tex);
+            sprite.width = activeScene.width;
+            sprite.height = activeScene.height;
+            bgLayerRef.current.addChild(sprite);
+          }
+        };
+        void loadBg();
+      }
     }
 
     const { gridSize, gridOffsetX, gridOffsetY, gridColor, gridOpacity, width, height } = activeScene;

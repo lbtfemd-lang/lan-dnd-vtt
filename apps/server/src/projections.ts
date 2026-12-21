@@ -11,6 +11,7 @@ import {
   type GridUnit,
   type RollData,
   type Scene,
+  type SceneWeather,
   type Token,
   type TokenLayer,
   type UserPublic,
@@ -51,7 +52,7 @@ export function toUserPublic(row: UserRow, online: boolean): UserPublic {
   };
 }
 
-export function toScene(row: SceneRow): Scene {
+export function toScene(row: SceneRow, backgroundMimeType: string | null = null): Scene {
   return {
     id: row.id,
     campaignId: row.campaignId,
@@ -59,6 +60,7 @@ export function toScene(row: SceneRow): Scene {
     sortOrder: row.sortOrder,
     backgroundAssetId: row.backgroundAssetId,
     backgroundUrl: toAssetUrl(row.backgroundAssetId),
+    backgroundMimeType,
     width: row.width,
     height: row.height,
     gridSize: row.gridSize,
@@ -73,6 +75,7 @@ export function toScene(row: SceneRow): Scene {
     globalLight: row.globalLight,
     ambientColor: row.ambientColor,
     ambientDarkness: row.ambientDarkness,
+    weather: (row.weather || "none") as SceneWeather,
     ambientAudioAssetId: row.ambientAudioAssetId ?? null,
     ambientVolume: row.ambientVolume ?? 0.4,
   };
