@@ -112,6 +112,7 @@ interface VttState {
     pin?: string;
     color?: string;
   }) => Promise<boolean>;
+  tryRestoreSession: () => Promise<boolean>;
   logout: () => void;
   setTool: (tool: ToolMode) => void;
   setTemplateKind: (kind: TemplateKind) => void;
@@ -238,11 +239,16 @@ interface VttState {
 }
 
 const SESSION_KEY = "lan_dnd_vtt_session_token";
+const PROFILE_KEY = "lan_dnd_vtt_profile";
 const DM_PIN_KEY = "lan_dnd_vtt_dm_pin";
 let toastTimer: number | null = null;
 
 function applySnapshot(set: (partial: Partial<VttState>) => void, snap: SessionSnapshot) {
   sessionStorage.setItem(SESSION_KEY, snap.sessionToken);
+  sessionStorage.setItem(
+    PROFILE_KEY,
+    JSON.stringify({ name: snap.me.name, role: snap.me.role, color: snap.me.color })
+  );
   set({
     me: snap.me,
     campaign: snap.campaign,
@@ -561,8 +567,28 @@ export const useVttStore = create<VttState>((set, get) => ({
     });
   },
 
+  tryRestoreSession: async () => {
+    const token = sessionStorage.getItem(SESSION_KEY);
+    const rawProfile = sessionStorage.getItem(PROFILE_KEY);
+    if (!token || !rawProfile) return false;
+    try {
+      const profile = JSON.parse(rawProfile) as { name: string; role: UserRole; color?: string };
+      if (!profile.name || !profile.role) return false;
+      const savedPin = sessionStorage.getItem(DM_PIN_KEY) ?? undefined;
+      return await get().connectAndJoin({
+        name: profile.name,
+        role: profile.role,
+        color: profile.color,
+        pin: profile.role === "dm" ? savedPin : undefined,
+      });
+    } catch {
+      return false;
+    }
+  },
+
   logout: () => {
     sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(PROFILE_KEY);
     sessionStorage.removeItem(DM_PIN_KEY);
     get().socket?.disconnect();
     set({

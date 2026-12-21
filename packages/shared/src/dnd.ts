@@ -81,14 +81,34 @@ export const ActorActionSchema = z.object({
 });
 export type ActorAction = z.infer<typeof ActorActionSchema>;
 
+export const ItemCategorySchema = z.enum(["weapon", "armor", "potion", "gear", "magic"]);
+export type ItemCategory = z.infer<typeof ItemCategorySchema>;
+
 export const ActorItemSchema = z.object({
   id: z.string(),
   name: z.string().min(1).max(80),
   quantity: z.number().int().min(0).default(1),
   weight: z.number().min(0).default(0),
   notes: z.string().max(300).default(""),
+  category: ItemCategorySchema.default("gear"),
+  equipped: z.boolean().default(false),
+  attuned: z.boolean().default(false),
 });
 export type ActorItem = z.infer<typeof ActorItemSchema>;
+
+export const FeatureRechargeSchema = z.enum(["none", "short", "long"]);
+export type FeatureRecharge = z.infer<typeof FeatureRechargeSchema>;
+
+export const ActorFeatureSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1).max(80),
+  source: z.string().max(60).default("Класс"),
+  usesCurrent: z.number().int().min(0).default(0),
+  usesMax: z.number().int().min(0).default(0),
+  recharge: FeatureRechargeSchema.default("none"),
+  description: z.string().max(1200).default(""),
+});
+export type ActorFeature = z.infer<typeof ActorFeatureSchema>;
 
 export const SpellSlotSchema = z.object({
   current: z.number().int().min(0).default(0),
@@ -97,6 +117,14 @@ export const SpellSlotSchema = z.object({
 
 export const ActorStatsSchema = z.object({
   subtitle: z.string().max(120).default(""), // e.g. "Человек, Воин 3 ур." or "Гуманоид (гоблиноид), ПО 1/4"
+  charClass: z.string().max(40).default(""),
+  subclass: z.string().max(60).default(""),
+  race: z.string().max(40).default(""),
+  background: z.string().max(50).default(""),
+  alignment: z.string().max(50).default(""),
+  xp: z.number().int().min(0).default(0),
+  inspiration: z.boolean().default(false),
+  languages: z.string().max(400).default("Общий"),
   level: z.number().int().min(0).max(30).default(1),
   proficiencyBonus: z.number().int().min(0).max(10).default(2),
   ac: z.number().int().min(0).max(40).default(10),
@@ -133,6 +161,7 @@ export const ActorStatsSchema = z.object({
   spellSlots: z.record(z.string(), SpellSlotSchema).default({}),
   spellsText: z.string().max(4000).default(""),
   actions: z.array(ActorActionSchema).default([]),
+  features: z.array(ActorFeatureSchema).default([]),
   inventory: z.array(ActorItemSchema).default([]),
   coins: z.object({
     cp: z.number().int().min(0).default(0),
@@ -244,3 +273,202 @@ export function createDefaultActorStats(kind: ActorKind): ActorStats {
         : [],
   });
 }
+
+export interface DndClassPreset {
+  id: string;
+  name: string;
+  hitDie: string;
+  saves: AbilityKey[];
+  caster: boolean;
+  features: Omit<ActorFeature, "id">[];
+  items: Omit<ActorItem, "id">[];
+}
+
+export const DND_CLASS_PRESETS: DndClassPreset[] = [
+  {
+    id: "barbarian",
+    name: "Варвар",
+    hitDie: "d12",
+    saves: ["str", "con"],
+    caster: false,
+    features: [
+      { name: "Ярость", source: "Варвар 1", usesCurrent: 2, usesMax: 2, recharge: "long", description: "Преимущество на проверки/спасброски СИЛ, бонус урона в ближнем бою, сопротивление дробящему/колющему/рубящему." },
+      { name: "Защита без доспехов", source: "Варвар 1", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Без доспехов КД = 10 + мод. ЛОВ + мод. ТЕЛ." },
+      { name: "Безрассудная атака", source: "Варвар 2", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Преимущество на атаки СИЛ в этот ход, но атаки по вам тоже с преимуществом." },
+    ],
+    items: [
+      { name: "Секира", quantity: 1, weight: 7, notes: "1d12 рубящий", category: "weapon", equipped: true, attuned: false },
+      { name: "Ручной топор", quantity: 2, weight: 2, notes: "1d6 рубящий, метат.", category: "weapon", equipped: false, attuned: false },
+    ],
+  },
+  {
+    id: "bard",
+    name: "Бард",
+    hitDie: "d8",
+    saves: ["dex", "cha"],
+    caster: true,
+    features: [
+      { name: "Вдохновение барда", source: "Бард 1", usesCurrent: 3, usesMax: 3, recharge: "long", description: "Бонусным действием дайте союзнику кость 1d6 к атаке, проверке или спасброску." },
+      { name: "Мастер на все руки", source: "Бард 2", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Добавляйте половину БМ к проверкам без владения." },
+    ],
+    items: [
+      { name: "Рапира", quantity: 1, weight: 2, notes: "1d8 колющий, фехт.", category: "weapon", equipped: true, attuned: false },
+      { name: "Кожаный доспех", quantity: 1, weight: 10, notes: "КД 11 + ЛОВ", category: "armor", equipped: true, attuned: false },
+      { name: "Лютня", quantity: 1, weight: 2, notes: "Фокусировка", category: "gear", equipped: false, attuned: false },
+    ],
+  },
+  {
+    id: "cleric",
+    name: "Жрец",
+    hitDie: "d8",
+    saves: ["wis", "cha"],
+    caster: true,
+    features: [
+      { name: "Божественный канал", source: "Жрец 2", usesCurrent: 1, usesMax: 1, recharge: "short", description: "Изгнание нежити или умение вашего домена." },
+    ],
+    items: [
+      { name: "Булава", quantity: 1, weight: 4, notes: "1d6 дробящий", category: "weapon", equipped: true, attuned: false },
+      { name: "Кольчужная рубаха", quantity: 1, weight: 20, notes: "КД 13 + ЛОВ (макс 2)", category: "armor", equipped: true, attuned: false },
+      { name: "Щит", quantity: 1, weight: 6, notes: "+2 к КД", category: "armor", equipped: true, attuned: false },
+      { name: "Священный символ", quantity: 1, weight: 1, notes: "Фокусировка", category: "gear", equipped: false, attuned: false },
+    ],
+  },
+  {
+    id: "druid",
+    name: "Друид",
+    hitDie: "d8",
+    saves: ["int", "wis"],
+    caster: true,
+    features: [
+      { name: "Дикий облик", source: "Друид 2", usesCurrent: 2, usesMax: 2, recharge: "short", description: "Действием примите облик зверя, которого видели ранее." },
+    ],
+    items: [
+      { name: "Скимитар", quantity: 1, weight: 3, notes: "1d6 рубящий, фехт.", category: "weapon", equipped: true, attuned: false },
+      { name: "Кожаный доспех", quantity: 1, weight: 10, notes: "КД 11 + ЛОВ", category: "armor", equipped: true, attuned: false },
+      { name: "Деревянный щит", quantity: 1, weight: 6, notes: "+2 к КД", category: "armor", equipped: true, attuned: false },
+    ],
+  },
+  {
+    id: "fighter",
+    name: "Воин",
+    hitDie: "d10",
+    saves: ["str", "con"],
+    caster: false,
+    features: [
+      { name: "Второе дыхание", source: "Воин 1", usesCurrent: 1, usesMax: 1, recharge: "short", description: "Бонусным действием восстановите 1d10 + уровень Воина HP." },
+      { name: "Всплеск действий", source: "Воин 2", usesCurrent: 1, usesMax: 1, recharge: "short", description: "Получите одно дополнительное действие в свой ход." },
+      { name: "Боевой стиль", source: "Воин 1", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Например: Оборона (+1 к КД в доспехе) или Дуэлянт (+2 к урону)." },
+    ],
+    items: [
+      { name: "Кольчуга", quantity: 1, weight: 55, notes: "КД 16", category: "armor", equipped: true, attuned: false },
+      { name: "Длинный меч", quantity: 1, weight: 3, notes: "1d8/1d10 рубящий", category: "weapon", equipped: true, attuned: false },
+      { name: "Щит", quantity: 1, weight: 6, notes: "+2 к КД", category: "armor", equipped: true, attuned: false },
+    ],
+  },
+  {
+    id: "monk",
+    name: "Монах",
+    hitDie: "d8",
+    saves: ["str", "dex"],
+    caster: false,
+    features: [
+      { name: "Ци (очки энергии)", source: "Монах 2", usesCurrent: 2, usesMax: 2, recharge: "short", description: "Шквал ударов, Терпеливая оборона, Поступь ветра." },
+      { name: "Боевые искусства", source: "Монах 1", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Используйте ЛОВ для безоружных ударов и монашеского оружия; бонусный удар." },
+    ],
+    items: [
+      { name: "Короткий меч", quantity: 1, weight: 2, notes: "1d6 колющий", category: "weapon", equipped: true, attuned: false },
+      { name: "Дротики", quantity: 10, weight: 0.25, notes: "1d4 колющий, метат.", category: "weapon", equipped: false, attuned: false },
+    ],
+  },
+  {
+    id: "paladin",
+    name: "Паладин",
+    hitDie: "d10",
+    saves: ["wis", "cha"],
+    caster: true,
+    features: [
+      { name: "Наложение рук", source: "Паладин 1", usesCurrent: 10, usesMax: 10, recharge: "long", description: "Пул лечения = 5 × уровень Паладина. Можно потратить 5 очков на снятие болезни/яда." },
+      { name: "Божественная кара", source: "Паладин 2", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Потратьте ячейку заклинаний при попадании: +2d8 урона излучением (+1d8 за круг)." },
+    ],
+    items: [
+      { name: "Кольчуга", quantity: 1, weight: 55, notes: "КД 16", category: "armor", equipped: true, attuned: false },
+      { name: "Боевой молот", quantity: 1, weight: 2, notes: "1d8/1d10 дробящий", category: "weapon", equipped: true, attuned: false },
+      { name: "Щит", quantity: 1, weight: 6, notes: "+2 к КД", category: "armor", equipped: true, attuned: false },
+    ],
+  },
+  {
+    id: "ranger",
+    name: "Следопыт",
+    hitDie: "d10",
+    saves: ["str", "dex"],
+    caster: true,
+    features: [
+      { name: "Избранный враг", source: "Следопыт 1", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Преимущество при выслеживании и проверках ИНТ об избранных врагах." },
+      { name: "Исследователь природы", source: "Следопыт 1", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Удвоенный БМ для проверок на избранной местности." },
+    ],
+    items: [
+      { name: "Длинный лук", quantity: 1, weight: 2, notes: "1d8 колющий, 150/600", category: "weapon", equipped: true, attuned: false },
+      { name: "Короткий меч", quantity: 2, weight: 2, notes: "1d6 колющий, фехт.", category: "weapon", equipped: false, attuned: false },
+      { name: "Клёпаный кожаный", quantity: 1, weight: 13, notes: "КД 12 + ЛОВ", category: "armor", equipped: true, attuned: false },
+    ],
+  },
+  {
+    id: "rogue",
+    name: "Плут",
+    hitDie: "d8",
+    saves: ["dex", "int"],
+    caster: false,
+    features: [
+      { name: "Скрытая атака", source: "Плут 1", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Раз в ход +1d6 урона (растёт с уровнем) при преимуществе или союзнике рядом с целью." },
+      { name: "Хитрое действие", source: "Плут 2", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Рывок, Отход или Засада бонусным действием." },
+    ],
+    items: [
+      { name: "Рапира", quantity: 1, weight: 2, notes: "1d8 колющий, фехт.", category: "weapon", equipped: true, attuned: false },
+      { name: "Кинжал", quantity: 2, weight: 1, notes: "1d4 колющий, метат.", category: "weapon", equipped: false, attuned: false },
+      { name: "Инструменты вора", quantity: 1, weight: 1, notes: "Взлом и ловушки", category: "gear", equipped: false, attuned: false },
+    ],
+  },
+  {
+    id: "sorcerer",
+    name: "Чародей",
+    hitDie: "d6",
+    saves: ["con", "cha"],
+    caster: true,
+    features: [
+      { name: "Очки чародейства", source: "Чародей 2", usesCurrent: 2, usesMax: 2, recharge: "long", description: "Гибкая магия и Метамагия." },
+    ],
+    items: [
+      { name: "Лёгкий арбалет", quantity: 1, weight: 5, notes: "1d8 колющий, 80/320", category: "weapon", equipped: true, attuned: false },
+      { name: "Магическая фокусировка", quantity: 1, weight: 1, notes: "Кристалл / жезл", category: "gear", equipped: true, attuned: false },
+    ],
+  },
+  {
+    id: "warlock",
+    name: "Колдун",
+    hitDie: "d8",
+    saves: ["wis", "cha"],
+    caster: true,
+    features: [
+      { name: "Магия договора", source: "Колдун 1", usesCurrent: 1, usesMax: 1, recharge: "short", description: "Ячейки колдуна восстанавливаются на коротком отдыхе." },
+      { name: "Таинственные воззвания", source: "Колдун 2", usesCurrent: 0, usesMax: 0, recharge: "none", description: "Постоянные дары от Покровителя." },
+    ],
+    items: [
+      { name: "Кинжал", quantity: 2, weight: 1, notes: "1d4 колющий", category: "weapon", equipped: true, attuned: false },
+      { name: "Кожаный доспех", quantity: 1, weight: 10, notes: "КД 11 + ЛОВ", category: "armor", equipped: true, attuned: false },
+    ],
+  },
+  {
+    id: "wizard",
+    name: "Волшебник",
+    hitDie: "d6",
+    saves: ["int", "wis"],
+    caster: true,
+    features: [
+      { name: "Магическое восстановление", source: "Волшебник 1", usesCurrent: 1, usesMax: 1, recharge: "long", description: "Раз в день на коротком отдыхе восстановите ячейки суммой кругов ≤ ½ уровня." },
+    ],
+    items: [
+      { name: "Боевой посох", quantity: 1, weight: 4, notes: "1d6/1d8 дробящий", category: "weapon", equipped: true, attuned: false },
+      { name: "Книга заклинаний", quantity: 1, weight: 3, notes: "Гримуар", category: "gear", equipped: true, attuned: false },
+    ],
+  },
+];

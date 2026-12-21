@@ -481,14 +481,8 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         return ack({ ok: false, error: "Кампания не найдена" });
       }
 
-      if (payload.role === "dm") {
-        const pinOk = payload.pin && hashSecret(payload.pin) === campaign.dmPinHash;
-        if (!pinOk) {
-          return ack({ ok: false, error: "Неверный PIN-код ДМа" });
-        }
-      }
-
       let userRow: typeof schema.users.$inferSelect | undefined;
+      let restoredFromToken = false;
       if (payload.sessionToken) {
         const tokenHash = hashSecret(payload.sessionToken);
         userRow = db
@@ -496,6 +490,16 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
           .from(schema.users)
           .where(eq(schema.users.sessionTokenHash, tokenHash))
           .get();
+        if (userRow && userRow.role === payload.role) {
+          restoredFromToken = true;
+        }
+      }
+
+      if (payload.role === "dm" && !restoredFromToken) {
+        const pinOk = payload.pin && hashSecret(payload.pin) === campaign.dmPinHash;
+        if (!pinOk) {
+          return ack({ ok: false, error: "Неверный PIN-код ДМа" });
+        }
       }
 
       const rawSessionToken = crypto.randomBytes(24).toString("hex");
@@ -1397,7 +1401,10 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         const idx = entry.items.findIndex((i) => i.id === payload.itemId);
         if (idx === -1) return ack({ ok: false, error: "Предмет уже забрали" });
         const [item] = entry.items.splice(idx, 1);
-        stats.inventory = [...stats.inventory, item!];
+        stats.inventory = [
+          ...stats.inventory,
+          { ...item!, category: "gear", equipped: false, attuned: false },
+        ];
       }
 
       db.update(schema.journalEntries)
@@ -1527,6 +1534,9 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
             quantity: 1,
             weight: Number(data.weight ?? 0),
             notes: typeof data.notes === "string" ? data.notes : entry.subtitle,
+            category: "gear",
+            equipped: false,
+            attuned: false,
           },
         ];
       }
@@ -1831,19 +1841,28 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         for (const [k, v] of Object.entries(stats.spellSlots)) {
           restoredSlots[k] = { current: v.max, max: v.max };
         }
+        const restoredFeatures = stats.features.map((f) =>
+          f.recharge === "short" || f.recharge === "long"
+            ? { ...f, usesCurrent: f.usesMax }
+            : f
+        );
         stats = {
           ...stats,
           hp: { current: stats.hp.max, max: stats.hp.max, temp: 0 },
           deathSaves: { successes: 0, failures: 0 },
           spellSlots: restoredSlots,
+          features: restoredFeatures,
           hitDice: {
             ...stats.hitDice,
             current: Math.min(stats.hitDice.max, stats.hitDice.current + recoverDice),
           },
         };
-        summary = `${row.name} завершил длинный отдых: HP восстановлены (${stats.hp.max}), ячейки магии и +${recoverDice} к. хитов.`;
+        summary = `${row.name} завершил длинный отдых: HP восстановлены (${stats.hp.max}), ячейки магии, умения и +${recoverDice} к. хитов.`;
       } else {
         const spend = Math.max(0, Math.min(stats.hitDice.current, payload.spendHitDice ?? 1));
+        const restoredFeatures = stats.features.map((f) =>
+          f.recharge === "short" ? { ...f, usesCurrent: f.usesMax } : f
+        );
         if (spend > 0) {
           const conMod = abilityModifier(stats.abilities.con);
           const die = stats.hitDice.die.startsWith("d") ? stats.hitDice.die : `d${stats.hitDice.die}`;
@@ -1856,11 +1875,13 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
               ...stats.hp,
               current: Math.min(stats.hp.max, stats.hp.current + heal),
             },
+            features: restoredFeatures,
             hitDice: { ...stats.hitDice, current: stats.hitDice.current - spend },
           };
-          summary = `${row.name} завершил короткий отдых (потрачено ${spend} ${die}): +${heal} HP (${stats.hp.current}/${stats.hp.max}).`;
+          summary = `${row.name} завершил короткий отдых (потрачено ${spend} ${die}): +${heal} HP (${stats.hp.current}/${stats.hp.max}), умения кор. отдыха восстановлены.`;
         } else {
-          summary = `${row.name} завершил короткий отдых (без траты костей хитов).`;
+          stats = { ...stats, features: restoredFeatures };
+          summary = `${row.name} завершил короткий отдых (без траты костей хитов), умения кор. отдыха восстановлены.`;
         }
       }
 

@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { Dices } from "lucide-react";
 import { useVttStore } from "./store";
 import { LoginScreen } from "./components/LoginScreen";
 import { TopBar } from "./components/TopBar";
@@ -14,6 +16,23 @@ export function App() {
   const me = useVttStore((s) => s.me);
   const toast = useVttStore((s) => s.toast);
   const clearToast = useVttStore((s) => s.clearToast);
+  const tryRestoreSession = useVttStore((s) => s.tryRestoreSession);
+  const [restoring, setRestoring] = useState(true);
+
+  useEffect(() => {
+    void tryRestoreSession().finally(() => setRestoring(false));
+  }, [tryRestoreSession]);
+
+  if (restoring && !me) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#0b0c10] text-slate-300">
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/30 bg-amber-500/15 text-amber-300 animate-pulse">
+          <Dices className="h-6 w-6" />
+        </div>
+        <div className="text-xs text-slate-400">Восстановление сессии...</div>
+      </div>
+    );
+  }
 
   if (!me) {
     return <LoginScreen />;
