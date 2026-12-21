@@ -181,10 +181,10 @@ export function EncounterPanel() {
                       initiative: Number.isNaN(val) ? 0 : val,
                     });
                   }}
-                  className="w-11 shrink-0 rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-1 text-center font-mono text-xs font-bold text-slate-100 focus:border-amber-500 focus:outline-none"
+                  className="w-11 shrink-0 rounded-lg border border-amber-400/25 bg-black/40 px-1.5 py-1.5 text-center font-mono text-sm font-bold text-amber-200 transition focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400/40"
                 />
               ) : (
-                <div className="w-9 shrink-0 rounded-lg bg-slate-900 py-1 text-center font-mono text-xs font-bold text-slate-200">
+                <div className="w-10 shrink-0 rounded-lg border border-white/10 bg-black/40 py-1.5 text-center font-mono text-sm font-bold text-amber-200">
                   {entry.initiative}
                 </div>
               )}

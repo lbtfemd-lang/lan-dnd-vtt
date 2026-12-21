@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import {
   ABILITY_LABELS,
+  ActorStatsSchema,
   DND_CLASS_PRESETS,
   DND_SKILLS,
   abilityModifier,
@@ -56,6 +57,12 @@ function rollFormula(mod: number) {
   return mod >= 0 ? `1d20+${mod}` : `1d20${mod}`;
 }
 
+function normalizeStats(raw: unknown): ActorStats {
+  const res = ActorStatsSchema.safeParse(raw ?? {});
+  if (res.success) return res.data;
+  return ActorStatsSchema.parse({});
+}
+
 export function CharacterSheetModal() {
   const {
     me,
@@ -84,7 +91,7 @@ export function CharacterSheetModal() {
   useEffect(() => {
     if (actor) {
       setDraftName(actor.name);
-      setDraftStats(actor.stats);
+      setDraftStats(normalizeStats(actor.stats));
     } else {
       setDraftStats(null);
     }

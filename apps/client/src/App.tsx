@@ -11,6 +11,7 @@ import { TokenInspector } from "./components/TokenInspector";
 import { CharacterSheetModal } from "./components/CharacterSheetModal";
 import { HandoutModal } from "./components/HandoutModal";
 import { DiceOverlay } from "./components/DiceOverlay";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 export function App() {
   const me = useVttStore((s) => s.me);
@@ -63,7 +64,12 @@ export function App() {
         </main>
         <RightPanel />
       </div>
-      <CharacterSheetModal />
+      <ErrorBoundary
+        fallbackLabel="Ошибка при открытии листа персонажа"
+        onReset={() => useVttStore.getState().setOpenActorId(null)}
+      >
+        <CharacterSheetModal />
+      </ErrorBoundary>
       <HandoutModal />
     </div>
   );

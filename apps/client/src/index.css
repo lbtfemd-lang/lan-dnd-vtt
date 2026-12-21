@@ -1,11 +1,28 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: dark;
   --bg-obsidian: #0b0c10;
   --bg-panel: rgba(16, 18, 25, 0.88);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --accent-gold: #d9a441;
   --accent-gold-soft: rgba(217, 164, 65, 0.16);
+}
+
+/* Remove ugly white native number input spinners in dark theme */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+select option {
+  background-color: #11131a;
+  color: #eceae4;
 }
 
 * {
