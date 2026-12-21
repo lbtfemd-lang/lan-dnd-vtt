@@ -155,6 +155,13 @@ interface VttState {
   duplicateActor: (id: string, asInstance?: boolean) => Promise<Actor | null>;
   deleteActor: (id: string) => Promise<void>;
   spawnActorToken: (actorId: string, x: number, y: number, hidden?: boolean) => Promise<void>;
+  restActor: (actorId: string, type: "short" | "long", spendHitDice?: number) => Promise<void>;
+  attackTarget: (
+    attackerActorId: string,
+    actionId: string,
+    targetTokenId: string,
+    mode?: "normal" | "adv" | "dis"
+  ) => Promise<void>;
 
   startEncounter: () => Promise<void>;
   endEncounter: () => Promise<void>;
@@ -688,6 +695,31 @@ export const useVttStore = create<VttState>((set, get) => ({
         return;
       }
       get().showToast("info", `Выставлен токен: ${res.data.name}`);
+    });
+  },
+
+  restActor: async (actorId, type, spendHitDice = 1) => {
+    get().socket?.emit("actor:rest", { actorId, type, spendHitDice }, (res) => {
+      if (!res.ok) {
+        get().showToast("error", res.error);
+        return;
+      }
+      get().showToast("info", type === "long" ? "Длинный отдых завершён" : "Короткий отдых завершён");
+    });
+  },
+
+  attackTarget: async (attackerActorId, actionId, targetTokenId, mode = "normal") => {
+    get().socket?.emit("combat:attack", { attackerActorId, actionId, targetTokenId, mode }, (res) => {
+      if (!res.ok) {
+        get().showToast("error", res.error);
+        return;
+      }
+      get().setRightTab("chat");
+      if (res.data.hit) {
+        get().showToast("info", `Попадание! Урон: ${res.data.damageApplied}`);
+      } else {
+        get().showToast("info", "Промах!");
+      }
     });
   },
 

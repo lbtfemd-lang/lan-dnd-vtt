@@ -329,6 +329,29 @@ export interface ClientToServerEvents {
     payload: z.infer<typeof ActorSpawnTokenPayloadSchema>,
     ack: (res: AckResponse<Token>) => void
   ) => void;
+  "actor:rest": (
+    payload: { actorId: string; type: "short" | "long"; spendHitDice?: number },
+    ack: (res: AckResponse<Actor>) => void
+  ) => void;
+  "combat:attack": (
+    payload: {
+      attackerActorId: string;
+      actionId: string;
+      targetTokenId: string;
+      mode?: "normal" | "adv" | "dis";
+    },
+    ack: (
+      res: AckResponse<{
+        hit: boolean;
+        crit: boolean;
+        fumble: boolean;
+        attackTotal: number;
+        targetAc: number;
+        damageApplied: number;
+        concentrationDc: number | null;
+      }>
+    ) => void
+  ) => void;
   "encounter:start": (
     payload: { sceneId: string },
     ack: (res: AckResponse<Encounter>) => void

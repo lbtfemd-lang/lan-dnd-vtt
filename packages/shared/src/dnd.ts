@@ -100,8 +100,17 @@ export const ActorStatsSchema = z.object({
   level: z.number().int().min(0).max(30).default(1),
   proficiencyBonus: z.number().int().min(0).max(10).default(2),
   ac: z.number().int().min(0).max(40).default(10),
+  acBonus: z.number().int().min(-10).max(20).default(0),
   speed: z.number().int().min(0).max(300).default(30),
   initiativeBonus: z.number().int().nullable().default(null), // null => auto DEX mod
+  hitDice: z.object({
+    current: z.number().int().min(0).default(1),
+    max: z.number().int().min(0).default(1),
+    die: z.string().max(10).default("d8"),
+  }).default({ current: 1, max: 1, die: "d8" }),
+  damageResistances: z.array(z.string()).default([]),
+  damageImmunities: z.array(z.string()).default([]),
+  damageVulnerabilities: z.array(z.string()).default([]),
   hp: z.object({
     current: z.number().int().default(10),
     max: z.number().int().min(1).default(10),
@@ -184,6 +193,35 @@ export function skillModifier(stats: ActorStats, skillKey: string): number {
 
 export function actorInitiativeModifier(stats: ActorStats): number {
   return stats.initiativeBonus ?? abilityModifier(stats.abilities.dex);
+}
+
+export function effectiveAc(stats: ActorStats): number {
+  return stats.ac + (stats.acBonus ?? 0);
+}
+
+export function concentrationSaveDc(damageTaken: number): number {
+  return Math.max(10, Math.floor(damageTaken / 2));
+}
+
+export function applyDamageWithDefenses(
+  rawDamage: number,
+  damageType: string,
+  stats: Pick<ActorStats, "damageResistances" | "damageImmunities" | "damageVulnerabilities">
+): { finalAmount: number; defense: "normal" | "resistant" | "immune" | "vulnerable" } {
+  const norm = damageType.trim().toLowerCase();
+  if (!norm || rawDamage <= 0) return { finalAmount: Math.max(0, rawDamage), defense: "normal" };
+  const has = (list: string[]) => list.some((x) => x.trim().toLowerCase() === norm);
+  if (has(stats.damageImmunities)) return { finalAmount: 0, defense: "immune" };
+  if (has(stats.damageVulnerabilities)) return { finalAmount: rawDamage * 2, defense: "vulnerable" };
+  if (has(stats.damageResistances)) return { finalAmount: Math.floor(rawDamage / 2), defense: "resistant" };
+  return { finalAmount: rawDamage, defense: "normal" };
+}
+
+/**
+ * Doubles all dice counts in a simple damage formula for D&D 5e critical hits (e.g. "1d8+3" -> "2d8+3").
+ */
+export function critDamageFormula(formula: string): string {
+  return formula.replace(/(\d+)d(\d+)/gi, (_, count, sides) => `${Number(count) * 2}d${sides}`);
 }
 
 export function createDefaultActorStats(kind: ActorKind): ActorStats {

@@ -25,8 +25,13 @@ import {
   TokenPreviewMovePayloadSchema,
   TokenUpdatePayloadSchema,
   WallUpsertPayloadSchema,
+  abilityModifier,
   actorInitiativeModifier,
+  applyDamageWithDefenses,
+  concentrationSaveDc,
   createDefaultActorStats,
+  critDamageFormula,
+  effectiveAc,
   evaluateDiceRoll,
   measureDistanceCells,
   segmentsIntersect,
@@ -1468,6 +1473,241 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       return ack({
         ok: true,
         data: projectTokenForRole(saved, { id: sess.userId, role: sess.role })!,
+      });
+    });
+
+    // === D&D 5e Automation: Short/Long Rest & Attack vs AC ===
+
+    socket.on("actor:rest", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const row = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.id, payload.actorId))
+        .get();
+      if (!row) return ack({ ok: false, error: "Лист не найден" });
+      if (!canEditActor(row, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав" });
+      }
+
+      let stats;
+      try {
+        stats = ActorStatsSchema.parse(JSON.parse(row.statsJson || "{}"));
+      } catch {
+        stats = ActorStatsSchema.parse({});
+      }
+
+      let summary = "";
+      if (payload.type === "long") {
+        const recoverDice = Math.max(1, Math.floor(stats.hitDice.max / 2));
+        const restoredSlots: typeof stats.spellSlots = {};
+        for (const [k, v] of Object.entries(stats.spellSlots)) {
+          restoredSlots[k] = { current: v.max, max: v.max };
+        }
+        stats = {
+          ...stats,
+          hp: { current: stats.hp.max, max: stats.hp.max, temp: 0 },
+          deathSaves: { successes: 0, failures: 0 },
+          spellSlots: restoredSlots,
+          hitDice: {
+            ...stats.hitDice,
+            current: Math.min(stats.hitDice.max, stats.hitDice.current + recoverDice),
+          },
+        };
+        summary = `${row.name} завершил длинный отдых: HP восстановлены (${stats.hp.max}), ячейки магии и +${recoverDice} к. хитов.`;
+      } else {
+        const spend = Math.max(0, Math.min(stats.hitDice.current, payload.spendHitDice ?? 1));
+        if (spend > 0) {
+          const conMod = abilityModifier(stats.abilities.con);
+          const die = stats.hitDice.die.startsWith("d") ? stats.hitDice.die : `d${stats.hitDice.die}`;
+          const formula = conMod >= 0 ? `${spend}${die}+${spend * conMod}` : `${spend}${die}${spend * conMod}`;
+          const roll = evaluateDiceRoll(formula, `Короткий отдых: ${row.name}`);
+          const heal = Math.max(0, roll.total);
+          stats = {
+            ...stats,
+            hp: {
+              ...stats.hp,
+              current: Math.min(stats.hp.max, stats.hp.current + heal),
+            },
+            hitDice: { ...stats.hitDice, current: stats.hitDice.current - spend },
+          };
+          summary = `${row.name} завершил короткий отдых (потрачено ${spend} ${die}): +${heal} HP (${stats.hp.current}/${stats.hp.max}).`;
+        } else {
+          summary = `${row.name} завершил короткий отдых (без траты костей хитов).`;
+        }
+      }
+
+      db.update(schema.actors)
+        .set({ statsJson: JSON.stringify(stats), updatedAt: Date.now() })
+        .where(eq(schema.actors.id, row.id))
+        .run();
+      const updated = db.select().from(schema.actors).where(eq(schema.actors.id, row.id)).get()!;
+      emitActorToCampaign("actor:updated", updated);
+
+      // Sync linked tokens
+      const linked = db.select().from(schema.tokens).where(eq(schema.tokens.actorId, row.id)).all();
+      for (const t of linked) {
+        if (!t.linkActorHp) continue;
+        db.update(schema.tokens)
+          .set({ hpCurrent: stats.hp.current, hpMax: stats.hp.max, hpTemp: stats.hp.temp })
+          .where(eq(schema.tokens.id, t.id))
+          .run();
+        emitTokenToScene(
+          "token:updated",
+          db.select().from(schema.tokens).where(eq(schema.tokens.id, t.id)).get()!
+        );
+      }
+
+      insertAndEmitChat({
+        authorUserId: sess.userId,
+        kind: "system",
+        visibility: "public",
+        content: summary,
+      });
+
+      return ack({
+        ok: true,
+        data: projectActorForRole(updated, { id: sess.userId, role: sess.role })!,
+      });
+    });
+
+    socket.on("combat:attack", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+
+      const attackerRow = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.id, payload.attackerActorId))
+        .get();
+      if (!attackerRow) return ack({ ok: false, error: "Атакующий лист не найден" });
+      if (!canEditActor(attackerRow, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав атаковать этим персонажем" });
+      }
+
+      const targetToken = db
+        .select()
+        .from(schema.tokens)
+        .where(eq(schema.tokens.id, payload.targetTokenId))
+        .get();
+      if (!targetToken) return ack({ ok: false, error: "Цель не найдена на карте" });
+
+      const attackerStats = ActorStatsSchema.parse(JSON.parse(attackerRow.statsJson || "{}"));
+      const action = attackerStats.actions.find((a) => a.id === payload.actionId);
+      if (!action || action.attackBonus === null) {
+        return ack({ ok: false, error: "У действия не задан бонус атаки" });
+      }
+
+      let targetStats = ActorStatsSchema.parse({ ac: 10 });
+      if (targetToken.actorId) {
+        const targetActorRow = db
+          .select()
+          .from(schema.actors)
+          .where(eq(schema.actors.id, targetToken.actorId))
+          .get();
+        if (targetActorRow) {
+          try {
+            targetStats = ActorStatsSchema.parse(JSON.parse(targetActorRow.statsJson || "{}"));
+          } catch {
+            targetStats = ActorStatsSchema.parse({ ac: 10 });
+          }
+        }
+      }
+
+      const ac = effectiveAc(targetStats);
+      const baseDie =
+        payload.mode === "adv" ? "2d20kh1" : payload.mode === "dis" ? "2d20kl1" : "1d20";
+      const atkFormula =
+        action.attackBonus >= 0 ? `${baseDie}+${action.attackBonus}` : `${baseDie}${action.attackBonus}`;
+      const atkRoll = evaluateDiceRoll(atkFormula, `${attackerRow.name} → ${targetToken.name}: ${action.name}`);
+
+      const crit = atkRoll.isCritSuccess;
+      const fumble = atkRoll.isCritFail;
+      const hit = crit || (!fumble && atkRoll.total >= ac);
+
+      let damageApplied = 0;
+      let defenseNote = "";
+      let concDc: number | null = null;
+      let conditions: string[] = [];
+      try {
+        conditions = JSON.parse(targetToken.conditionsJson || "[]") as string[];
+      } catch {
+        conditions = [];
+      }
+
+      let msgContent = `${attackerRow.name} атакует ${targetToken.name} (${action.name}): ${
+        crit ? "КРИТ. ПОПАДАНИЕ!" : hit ? "ПОПАДАНИЕ!" : fumble ? "КРИТ. ПРОВАЛ!" : "ПРОМАХ"
+      }`;
+
+      if (hit && action.damageFormula.trim()) {
+        const dmgFormula = crit ? critDamageFormula(action.damageFormula) : action.damageFormula;
+        const dmgRoll = evaluateDiceRoll(dmgFormula, `Урон (${action.damageType || "без типа"})`);
+        const defended = applyDamageWithDefenses(dmgRoll.total, action.damageType, targetStats);
+        damageApplied = defended.finalAmount;
+
+        if (defended.defense === "immune") defenseNote = " (иммунитет → 0)";
+        else if (defended.defense === "resistant") defenseNote = " (сопротивление → ×½)";
+        else if (defended.defense === "vulnerable") defenseNote = " (уязвимость → ×2)";
+
+        // Apply temp HP first, then HP
+        let temp = targetToken.hpTemp ?? 0;
+        let cur = targetToken.hpCurrent ?? 0;
+        let remaining = damageApplied;
+        if (temp > 0) {
+          const absorbed = Math.min(temp, remaining);
+          temp -= absorbed;
+          remaining -= absorbed;
+        }
+        cur = Math.max(0, cur - remaining);
+
+        if (damageApplied > 0 && conditions.includes("concentration")) {
+          concDc = concentrationSaveDc(damageApplied);
+        }
+        if (cur === 0 && !conditions.includes("unconscious")) {
+          conditions.push("unconscious");
+        }
+
+        db.update(schema.tokens)
+          .set({ hpCurrent: cur, hpTemp: temp, conditionsJson: JSON.stringify(conditions) })
+          .where(eq(schema.tokens.id, targetToken.id))
+          .run();
+        const updatedTok = db
+          .select()
+          .from(schema.tokens)
+          .where(eq(schema.tokens.id, targetToken.id))
+          .get()!;
+        syncLinkedActorHpFromToken(updatedTok);
+        emitTokenToScene("token:updated", updatedTok);
+
+        msgContent += `\nУрон: ${damageApplied}${action.damageType ? ` ${action.damageType}` : ""}${defenseNote}`;
+        if (concDc !== null) {
+          msgContent += `\n⚠ Проверка концентрации (${targetToken.name}): спасбросок ТЕЛ Сл ${concDc}`;
+        }
+        if (cur === 0) {
+          msgContent += `\n☠ ${targetToken.name} падает без сознания (0 HP)!`;
+        }
+      }
+
+      insertAndEmitChat({
+        authorUserId: sess.userId,
+        kind: "roll",
+        visibility: "public",
+        content: msgContent,
+        rollData: { ...atkRoll, label: msgContent },
+      });
+
+      return ack({
+        ok: true,
+        data: {
+          hit,
+          crit,
+          fumble,
+          attackTotal: atkRoll.total,
+          targetAc: sess.role === "dm" ? ac : 0,
+          damageApplied,
+          concentrationDc: concDc,
+        },
       });
     });
 

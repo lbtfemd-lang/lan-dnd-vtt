@@ -24,11 +24,25 @@ function rollFormula(baseLabel: string, mod: number) {
 }
 
 export function CharacterSheetModal() {
-  const { me, users, actors, openActorId, setOpenActorId, updateActor, rollDice, setRightTab } =
-    useVttStore();
+  const {
+    me,
+    users,
+    actors,
+    tokens,
+    selectedTokenId,
+    openActorId,
+    setOpenActorId,
+    updateActor,
+    rollDice,
+    restActor,
+    attackTarget,
+    setRightTab,
+  } = useVttStore();
 
   const actor = actors.find((a) => a.id === openActorId) ?? null;
+  const targetToken = tokens.find((t) => t.id === selectedTokenId) ?? null;
   const [tab, setTab] = useState<SheetTab>("main");
+  const [atkMode, setAtkMode] = useState<"normal" | "adv" | "dis">("normal");
   const [draftName, setDraftName] = useState("");
   const [draftStats, setDraftStats] = useState<ActorStats | null>(null);
 
@@ -110,6 +124,26 @@ export function CharacterSheetModal() {
           </div>
 
           <div className="flex items-center gap-2">
+            {canEdit && !actor.isTemplate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void restActor(actor.id, "short", 1)}
+                  className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                  title="Короткий отдых (тратит 1 кость хитов)"
+                >
+                  Кор. отдых
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void restActor(actor.id, "long")}
+                  className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20"
+                  title="Длинный отдых (восстанавливает HP, ячейки и ½ костей хитов)"
+                >
+                  Дл. отдых
+                </button>
+              </>
+            )}
             {isDm && !actor.isTemplate && (
               <select
                 value={actor.ownerUserId ?? ""}
@@ -153,16 +187,30 @@ export function CharacterSheetModal() {
         {/* Core combat strip */}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 border-b border-slate-800 bg-slate-900/80 px-5 py-3">
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2 text-center">
-            <div className="text-[10px] uppercase text-slate-500">КД (AC)</div>
-            <input
-              type="number"
-              disabled={!canEdit}
-              value={draftStats.ac}
-              onChange={(e) =>
-                commit({ ...draftStats, ac: Number.parseInt(e.target.value, 10) || 0 })
-              }
-              className="w-full bg-transparent text-center text-lg font-bold text-slate-100 focus:outline-none"
-            />
+            <div className="text-[10px] uppercase text-slate-500">
+              КД {draftStats.acBonus !== 0 ? `(${draftStats.ac + draftStats.acBonus})` : ""}
+            </div>
+            <div className="flex items-center justify-center gap-1">
+              <input
+                type="number"
+                disabled={!canEdit}
+                value={draftStats.ac}
+                onChange={(e) =>
+                  commit({ ...draftStats, ac: Number.parseInt(e.target.value, 10) || 0 })
+                }
+                className="w-11 bg-transparent text-right text-lg font-bold text-slate-100 focus:outline-none"
+              />
+              <input
+                type="number"
+                disabled={!canEdit}
+                value={draftStats.acBonus}
+                title="Бонус КД (эффекты/предметы)"
+                onChange={(e) =>
+                  commit({ ...draftStats, acBonus: Number.parseInt(e.target.value, 10) || 0 })
+                }
+                className="w-9 rounded bg-slate-900 text-center text-[11px] text-amber-300 focus:outline-none"
+              />
+            </div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2 text-center">
             <div className="text-[10px] uppercase text-slate-500">Скорость</div>
@@ -477,30 +525,50 @@ export function CharacterSheetModal() {
           {tab === "actions" && (
             <div className="space-y-3">
               {canEdit && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    commit({
-                      ...draftStats,
-                      actions: [
-                        ...draftStats.actions,
-                        {
-                          id: `act_${Date.now()}`,
-                          name: "Новая атака",
-                          attackBonus: 4,
-                          damageFormula: "1d6+2",
-                          damageType: "колющий",
-                          range: "5 фт.",
-                          description: "",
-                        },
-                      ],
-                    })
-                  }
-                  className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Добавить атаку / действие
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commit({
+                        ...draftStats,
+                        actions: [
+                          ...draftStats.actions,
+                          {
+                            id: `act_${Date.now()}`,
+                            name: "Новая атака",
+                            attackBonus: 4,
+                            damageFormula: "1d6+2",
+                            damageType: "колющий",
+                            range: "5 фт.",
+                            description: "",
+                          },
+                        ],
+                      })
+                    }
+                    className="flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Добавить атаку / действие
+                  </button>
+
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-slate-400">
+                      Цель:{" "}
+                      <span className={targetToken ? "font-semibold text-sky-300" : "text-slate-500"}>
+                        {targetToken ? targetToken.name : "выбери токен на карте"}
+                      </span>
+                    </span>
+                    <select
+                      value={atkMode}
+                      onChange={(e) => setAtkMode(e.target.value as typeof atkMode)}
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-200"
+                    >
+                      <option value="normal">Обычно</option>
+                      <option value="adv">Преимущество</option>
+                      <option value="dis">Помеха</option>
+                    </select>
+                  </div>
+                </div>
               )}
 
               {draftStats.actions.length === 0 && (
@@ -597,6 +665,15 @@ export function CharacterSheetModal() {
                           >
                             <Dices className="h-3.5 w-3.5" />
                             Попадание {formatSigned(act.attackBonus)}
+                          </button>
+                        )}
+                        {act.attackBonus !== null && targetToken && canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => void attackTarget(actor.id, act.id, targetToken.id, atkMode)}
+                            className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
+                          >
+                            ⚔ Атаковать {targetToken.name}
                           </button>
                         )}
                         {act.damageFormula.trim() && (
@@ -815,6 +892,104 @@ export function CharacterSheetModal() {
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Hit dice & Damage defenses */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                <div>
+                  <div className="text-[10px] uppercase text-slate-500 mb-1">Кости хитов</div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      disabled={!canEdit}
+                      value={draftStats.hitDice.current}
+                      onChange={(e) =>
+                        commit({
+                          ...draftStats,
+                          hitDice: { ...draftStats.hitDice, current: Math.max(0, Number.parseInt(e.target.value, 10) || 0) },
+                        })
+                      }
+                      className="w-12 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-center font-mono text-slate-100"
+                    />
+                    <span className="text-slate-500">/</span>
+                    <input
+                      type="number"
+                      min={1}
+                      disabled={!canEdit}
+                      value={draftStats.hitDice.max}
+                      onChange={(e) =>
+                        commit({
+                          ...draftStats,
+                          hitDice: { ...draftStats.hitDice, max: Math.max(1, Number.parseInt(e.target.value, 10) || 1) },
+                        })
+                      }
+                      className="w-12 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-center font-mono text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      disabled={!canEdit}
+                      value={draftStats.hitDice.die}
+                      onChange={(e) =>
+                        commit({
+                          ...draftStats,
+                          hitDice: { ...draftStats.hitDice, die: e.target.value },
+                        })
+                      }
+                      className="w-14 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-center font-mono text-amber-300"
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    disabled={!canEdit}
+                    defaultValue={draftStats.damageResistances.join(", ")}
+                    placeholder="Сопротивления (напр. огненный, холод)"
+                    onBlur={(e) =>
+                      commit({
+                        ...draftStats,
+                        damageResistances: e.target.value
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                  />
+                  <input
+                    type="text"
+                    disabled={!canEdit}
+                    defaultValue={draftStats.damageImmunities.join(", ")}
+                    placeholder="Иммунитеты (напр. яд, психический)"
+                    onBlur={(e) =>
+                      commit({
+                        ...draftStats,
+                        damageImmunities: e.target.value
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                  />
+                  <input
+                    type="text"
+                    disabled={!canEdit}
+                    defaultValue={draftStats.damageVulnerabilities.join(", ")}
+                    placeholder="Уязвимости (напр. дробящий)"
+                    onBlur={(e) =>
+                      commit({
+                        ...draftStats,
+                        damageVulnerabilities: e.target.value
+                          .split(",")
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                  />
+                </div>
               </div>
 
               {/* Notes */}
