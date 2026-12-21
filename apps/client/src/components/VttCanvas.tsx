@@ -10,7 +10,7 @@ import {
   type Wall,
 } from "@vtt/shared";
 import { useVttStore } from "../store";
-import { generateStarterTavernCanvas } from "../lib/starterMap";
+import { generatePresetMapCanvas, inferPresetFromSceneName } from "../lib/starterMap";
 import { loadImageTexture } from "../lib/textures";
 import { computeVisibilityPolygon } from "../lib/visibility";
 import { drawWallsLayer } from "../lib/wallRenderer";
@@ -1023,12 +1023,12 @@ export function VttCanvas() {
     if (!recenterNonce || !containerRef.current || !worldRef.current || !activeScene) return;
     const rect = containerRef.current.getBoundingClientRect();
     const world = worldRef.current;
-    const focusW = activeScene.backgroundUrl ? activeScene.width : 1120;
-    const focusH = activeScene.backgroundUrl ? activeScene.height : 740;
-    const scale = Math.max(0.45, Math.min(1.05, Math.min(rect.width / focusW, rect.height / focusH) * 0.92));
+    const focusW = activeScene.backgroundUrl ? activeScene.width : 1480;
+    const focusH = activeScene.backgroundUrl ? activeScene.height : 940;
+    const scale = Math.max(0.45, Math.min(1.05, Math.min(rect.width / focusW, rect.height / focusH) * 0.94));
     world.scale.set(scale);
-    const centerX = activeScene.backgroundUrl ? activeScene.width / 2 : 770;
-    const centerY = activeScene.backgroundUrl ? activeScene.height / 2 : 665;
+    const centerX = activeScene.backgroundUrl ? activeScene.width / 2 : 1020;
+    const centerY = activeScene.backgroundUrl ? activeScene.height / 2 : 700;
     world.x = rect.width / 2 - centerX * scale;
     world.y = rect.height / 2 - centerY * scale;
     useVttStore.getState().setZoomPercent(Math.round(scale * 100));
@@ -1088,13 +1088,15 @@ export function VttCanvas() {
           });
       }
     } else {
-      // Beautiful procedural starter tavern battlemap when no image is uploaded
-      const tavernCanvas = generateStarterTavernCanvas(
+      // Render atmospheric built-in procedural battlemap based on scene name
+      const preset = inferPresetFromSceneName(activeScene.name);
+      const mapCanvas = generatePresetMapCanvas(
+        preset,
         activeScene.width,
         activeScene.height,
         activeScene.gridSize
       );
-      const tex = Texture.from(tavernCanvas);
+      const tex = Texture.from(mapCanvas);
       const sprite = new Sprite(tex);
       bgLayer.addChild(sprite);
     }

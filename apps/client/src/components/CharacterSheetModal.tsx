@@ -30,22 +30,14 @@ import {
   type ActorStats,
   type DndClassPreset,
   type FeatureRecharge,
-  type ItemCategory,
   type SkillProfLevel,
 } from "@vtt/shared";
 import { useVttStore } from "../store";
+import { InventoryTab } from "./InventoryTab";
 
 type SheetTab = "main" | "actions" | "features" | "spells" | "inventory";
 
 const ABILITIES: AbilityKey[] = ["str", "dex", "con", "int", "wis", "cha"];
-
-const CATEGORY_META: Record<ItemCategory, { label: string; color: string }> = {
-  weapon: { label: "Оружие", color: "bg-red-500/15 text-red-300 border-red-500/30" },
-  armor: { label: "Доспех", color: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
-  potion: { label: "Зелье", color: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" },
-  gear: { label: "Снаряжение", color: "bg-slate-500/15 text-slate-300 border-slate-500/30" },
-  magic: { label: "Магия", color: "bg-purple-500/15 text-purple-300 border-purple-500/30" },
-};
 
 const RECHARGE_META: Record<FeatureRecharge, string> = {
   none: "Пассивное",
@@ -84,7 +76,6 @@ export function CharacterSheetModal() {
   const targetToken = tokens.find((t) => t.id === selectedTokenId) ?? null;
   const [tab, setTab] = useState<SheetTab>("main");
   const [atkMode, setAtkMode] = useState<"normal" | "adv" | "dis">("normal");
-  const [invFilter, setInvFilter] = useState<"all" | ItemCategory>("all");
   const [draftName, setDraftName] = useState("");
   const [draftStats, setDraftStats] = useState<ActorStats | null>(null);
 
@@ -171,15 +162,6 @@ export function CharacterSheetModal() {
   const totalAc = effectiveAc(draftStats);
   const passivePerception = 10 + skillModifier(draftStats, "perception");
   const hpRatio = Math.max(0, Math.min(100, (draftStats.hp.current / Math.max(1, draftStats.hp.max)) * 100));
-  const totalWeight = Number(
-    draftStats.inventory.reduce((acc, it) => acc + it.weight * Math.max(1, it.quantity), 0).toFixed(1)
-  );
-  const carryCapacity = draftStats.abilities.str * 15;
-  const attunedCount = draftStats.inventory.filter((it) => it.attuned).length;
-  const filteredInventory =
-    invFilter === "all"
-      ? draftStats.inventory
-      : draftStats.inventory.filter((it) => (it.category ?? "gear") === invFilter);
 
   return (
     <div
@@ -1265,256 +1247,15 @@ export function CharacterSheetModal() {
           )}
 
           {tab === "inventory" && (
-            <div className="space-y-4">
-              {/* Coins & Weight / Attunement summary */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="grid grid-cols-5 gap-1.5 rounded-2xl border border-white/10 bg-black/30 p-2.5">
-                  {(
-                    [
-                      ["cp", "ММ"],
-                      ["sp", "СМ"],
-                      ["ep", "ЭМ"],
-                      ["gp", "ЗМ"],
-                      ["pp", "ПМ"],
-                    ] as [keyof ActorStats["coins"], string][]
-                  ).map(([k, lbl]) => (
-                    <div key={k} className="text-center">
-                      <div className="text-[10px] text-slate-500">{lbl}</div>
-                      <input
-                        type="number"
-                        min={0}
-                        disabled={!canEdit}
-                        value={draftStats.coins[k]}
-                        onChange={(e) =>
-                          commit({
-                            ...draftStats,
-                            coins: { ...draftStats.coins, [k]: Math.max(0, Number.parseInt(e.target.value, 10) || 0) },
-                          })
-                        }
-                        className="w-full bg-transparent text-center font-mono text-sm font-bold text-amber-300 focus:outline-none"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex items-center justify-around rounded-2xl border border-white/10 bg-black/30 p-2.5 text-center">
-                  <div>
-                    <div className="text-[10px] uppercase text-slate-500">Общий вес</div>
-                    <div
-                      className={`font-mono text-sm font-bold ${
-                        totalWeight > carryCapacity ? "text-red-400" : "text-slate-100"
-                      }`}
-                    >
-                      {totalWeight} / {carryCapacity} фнт.
-                    </div>
-                  </div>
-                  <div className="h-7 w-px bg-white/10" />
-                  <div>
-                    <div className="text-[10px] uppercase text-slate-500">Настройка</div>
-                    <div className={`font-mono text-sm font-bold ${attunedCount > 3 ? "text-red-400" : "text-purple-300"}`}>
-                      {attunedCount} / 3
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Filter + Add */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setInvFilter("all")}
-                    className={`rounded-lg border px-2.5 py-1 text-[11px] ${
-                      invFilter === "all"
-                        ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
-                        : "border-white/10 bg-white/5 text-slate-400"
-                    }`}
-                  >
-                    Всё
-                  </button>
-                  {(Object.keys(CATEGORY_META) as ItemCategory[]).map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setInvFilter(cat)}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] ${
-                        invFilter === cat
-                          ? "border-amber-400/50 bg-amber-500/20 text-amber-200"
-                          : "border-white/10 bg-white/5 text-slate-400"
-                      }`}
-                    >
-                      {CATEGORY_META[cat].label}
-                    </button>
-                  ))}
-                </div>
-
-                {canEdit && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      commit({
-                        ...draftStats,
-                        inventory: [
-                          ...draftStats.inventory,
-                          {
-                            id: `it_${Date.now()}`,
-                            name: "Предмет",
-                            quantity: 1,
-                            weight: 1,
-                            notes: "",
-                            category: invFilter === "all" ? "gear" : invFilter,
-                            equipped: false,
-                            attuned: false,
-                          },
-                        ],
-                      })
-                    }
-                    className="flex items-center gap-1 rounded-lg bg-amber-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-amber-400"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Добавить предмет
-                  </button>
-                )}
-              </div>
-
-              {/* Items list */}
-              <div className="space-y-1.5">
-                {filteredInventory.map((it) => {
-                  const idx = draftStats.inventory.findIndex((x) => x.id === it.id);
-                  const cat = it.category ?? "gear";
-                  const updateItem = (patch: Partial<typeof it>) =>
-                    commit({
-                      ...draftStats,
-                      inventory: draftStats.inventory.map((x, i) => (i === idx ? { ...x, ...patch } : x)),
-                    });
-                  return (
-                    <div
-                      key={it.id}
-                      className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs"
-                    >
-                      <select
-                        disabled={!canEdit}
-                        value={cat}
-                        onChange={(e) => updateItem({ category: e.target.value as ItemCategory })}
-                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${CATEGORY_META[cat].color}`}
-                      >
-                        {(Object.keys(CATEGORY_META) as ItemCategory[]).map((c) => (
-                          <option key={c} value={c} className="bg-slate-900 text-slate-100">
-                            {CATEGORY_META[c].label}
-                          </option>
-                        ))}
-                      </select>
-
-                      <input
-                        disabled={!canEdit}
-                        value={it.name}
-                        onChange={(e) => updateItem({ name: e.target.value })}
-                        className="min-w-32 flex-1 bg-transparent font-semibold text-slate-100 focus:outline-none"
-                      />
-
-                      <input
-                        disabled={!canEdit}
-                        value={it.notes}
-                        placeholder="Свойства..."
-                        onChange={(e) => updateItem({ notes: e.target.value })}
-                        className="w-36 rounded bg-slate-950/60 px-2 py-0.5 text-[11px] text-slate-400 focus:outline-none"
-                      />
-
-                      <input
-                        type="number"
-                        min={0}
-                        disabled={!canEdit}
-                        value={it.quantity}
-                        onChange={(e) => updateItem({ quantity: Number.parseInt(e.target.value, 10) || 0 })}
-                        className="w-12 rounded border border-white/10 bg-slate-950 px-1 py-0.5 text-center font-mono text-slate-200"
-                        title="Количество"
-                      />
-
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.5}
-                        disabled={!canEdit}
-                        value={it.weight}
-                        onChange={(e) => updateItem({ weight: Number.parseFloat(e.target.value) || 0 })}
-                        className="w-12 rounded border border-white/10 bg-slate-950 px-1 py-0.5 text-center font-mono text-slate-400"
-                        title="Вес (фнт.)"
-                      />
-
-                      <button
-                        type="button"
-                        disabled={!canEdit}
-                        onClick={() => updateItem({ equipped: !it.equipped })}
-                        className={`rounded-md border px-1.5 py-0.5 text-[10px] ${
-                          it.equipped
-                            ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-200"
-                            : "border-white/10 bg-white/5 text-slate-500"
-                        }`}
-                        title="Надето / экипировано"
-                      >
-                        Над.
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={!canEdit}
-                        onClick={() => updateItem({ attuned: !it.attuned })}
-                        className={`rounded-md border px-1.5 py-0.5 text-[10px] ${
-                          it.attuned
-                            ? "border-purple-400/50 bg-purple-500/20 text-purple-200"
-                            : "border-white/10 bg-white/5 text-slate-500"
-                        }`}
-                        title="Настроено (Attuned)"
-                      >
-                        Наст.
-                      </button>
-
-                      {canEdit && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            commit({ ...draftStats, inventory: draftStats.inventory.filter((_, i) => i !== idx) })
-                          }
-                          className="rounded p-1 text-slate-500 hover:bg-red-500/15 hover:text-red-300"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Notes */}
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
-                  Заметки персонажа
-                </div>
-                <textarea
-                  disabled={!canEdit}
-                  rows={4}
-                  value={draftStats.notes}
-                  onChange={(e) => setDraftStats({ ...draftStats, notes: e.target.value })}
-                  onBlur={() => commit(draftStats)}
-                  className="w-full rounded-2xl border border-white/10 bg-black/30 p-3 text-xs text-slate-200 focus:outline-none"
-                />
-              </div>
-
-              {isDm && (
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
-                    Секретные заметки ДМа (не видны игрокам)
-                  </div>
-                  <textarea
-                    rows={3}
-                    value={draftStats.gmNotes}
-                    onChange={(e) => setDraftStats({ ...draftStats, gmNotes: e.target.value })}
-                    onBlur={() => commit(draftStats)}
-                    className="w-full rounded-2xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-100 focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
+            <InventoryTab
+              actor={actor}
+              draftStats={draftStats}
+              canEdit={canEdit}
+              isDm={isDm}
+              setDraftStats={setDraftStats}
+              commit={(next) => commit(next)}
+              quickRoll={quickRoll}
+            />
           )}
         </div>
       </div>

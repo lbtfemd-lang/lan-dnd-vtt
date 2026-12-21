@@ -9,10 +9,12 @@ import {
   Plus,
   QrCode,
   SlidersHorizontal,
+  Sparkles,
   Upload,
 } from "lucide-react";
 import { useVttStore } from "../store";
 import { InviteModal } from "./InviteModal";
+import { MapPresetsModal } from "./MapPresetsModal";
 
 export function TopBar() {
   const {
@@ -34,6 +36,7 @@ export function TopBar() {
   } = useVttStore();
 
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [addingScene, setAddingScene] = useState(false);
   const [newSceneName, setNewSceneName] = useState("");
@@ -177,6 +180,15 @@ export function TopBar() {
               className="hidden"
               onChange={handleUploadMap}
             />
+            <button
+              type="button"
+              onClick={() => setPresetsOpen(true)}
+              className="hidden sm:flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200 hover:bg-amber-500/20 transition"
+              title="Галерея готовых локаций"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Локации
+            </button>
             <button
               type="button"
               onClick={() => mapInputRef.current?.click()}
@@ -347,6 +359,7 @@ export function TopBar() {
       </div>
 
       <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <MapPresetsModal open={presetsOpen} onClose={() => setPresetsOpen(false)} />
     </header>
   );
 }

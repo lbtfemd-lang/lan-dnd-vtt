@@ -170,6 +170,7 @@ interface VttState {
   }) => Promise<void>;
   duplicateActor: (id: string, asInstance?: boolean) => Promise<Actor | null>;
   deleteActor: (id: string) => Promise<void>;
+  transferItem: (fromActorId: string, toActorId: string, itemId: string) => Promise<void>;
   spawnActorToken: (actorId: string, x: number, y: number, hidden?: boolean) => Promise<void>;
   restActor: (actorId: string, type: "short" | "long", spendHitDice?: number) => Promise<void>;
   attackTarget: (
@@ -784,6 +785,16 @@ export const useVttStore = create<VttState>((set, get) => ({
     if (!socket) return;
     socket.emit("actor:delete", { id }, (res) => {
       if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  transferItem: async (fromActorId, toActorId, itemId) => {
+    get().socket?.emit("actor:transferItem", { fromActorId, toActorId, itemId }, (res) => {
+      if (!res.ok) {
+        get().showToast("error", res.error);
+        return;
+      }
+      get().showToast("info", "Предмет передан");
     });
   },
 
