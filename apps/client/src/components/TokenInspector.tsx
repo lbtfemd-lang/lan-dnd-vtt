@@ -195,6 +195,58 @@ export function TokenInspector() {
             </div>
           </div>
 
+          {/* Vision & Light */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-800 bg-slate-950/50 p-2 text-[10px]">
+            <label className="text-slate-400">
+              Зрение ({activeScene?.gridUnit ?? "ft"})
+              <input
+                type="number"
+                min={0}
+                value={token.visionRange}
+                onChange={(e) =>
+                  void updateToken({ id: token.id, visionRange: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-slate-100"
+              />
+            </label>
+            <label className="text-slate-400">
+              Тёмное ({activeScene?.gridUnit ?? "ft"})
+              <input
+                type="number"
+                min={0}
+                value={token.darkvisionRange}
+                onChange={(e) =>
+                  void updateToken({ id: token.id, darkvisionRange: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-slate-100"
+              />
+            </label>
+            <label className="text-slate-400">
+              Яркий свет
+              <input
+                type="number"
+                min={0}
+                value={token.lightBrightRange}
+                onChange={(e) =>
+                  void updateToken({ id: token.id, lightBrightRange: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-amber-200"
+              />
+            </label>
+            <label className="text-slate-400">
+              Тусклый свет
+              <input
+                type="number"
+                min={0}
+                value={token.lightDimRange}
+                onChange={(e) =>
+                  void updateToken({ id: token.id, lightDimRange: Math.max(0, Number(e.target.value) || 0) })
+                }
+                className="mt-0.5 w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-amber-200"
+              />
+            </label>
+          </div>
+
           <div className="flex gap-1.5 pt-1 border-t border-slate-800">
             <button
               type="button"

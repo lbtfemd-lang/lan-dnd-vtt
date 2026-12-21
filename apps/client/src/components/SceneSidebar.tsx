@@ -1,22 +1,46 @@
 import { useRef, useState } from "react";
 import {
+  BrickWall,
+  DoorClosed,
+  Eraser,
+  Eye,
+  EyeOff,
+  Flame,
   Hand,
   LogOut,
   Map as MapIcon,
   MousePointer2,
+  Pencil,
   Plus,
   Radio,
   Ruler,
+  Undo2,
   Upload,
   Users,
 } from "lucide-react";
-import { useVttStore, type ToolMode } from "../store";
+import { useVttStore, type TemplateKind, type ToolMode } from "../store";
 
-const TOOLS: { id: ToolMode; label: string; key: string; icon: typeof MousePointer2 }[] = [
-  { id: "select", label: "Выбор", key: "V", icon: MousePointer2 },
-  { id: "ruler", label: "Линейка", key: "M", icon: Ruler },
-  { id: "ping", label: "Пинг", key: "P", icon: Radio },
-  { id: "pan", label: "Камера", key: "Space", icon: Hand },
+const BASE_TOOLS: { id: ToolMode; label: string; icon: typeof MousePointer2 }[] = [
+  { id: "select", label: "Выбор", icon: MousePointer2 },
+  { id: "ruler", label: "Линейка", icon: Ruler },
+  { id: "ping", label: "Пинг", icon: Radio },
+  { id: "pan", label: "Камера", icon: Hand },
+  { id: "template", label: "Шаблон", icon: Flame },
+  { id: "draw", label: "Рисунок", icon: Pencil },
+];
+
+const DM_TOOLS: { id: ToolMode; label: string; icon: typeof MousePointer2 }[] = [
+  { id: "wall", label: "Стена", icon: BrickWall },
+  { id: "door", label: "Дверь", icon: DoorClosed },
+  { id: "fogReveal", label: "Открыть", icon: Eye },
+  { id: "fogHide", label: "Скрыть", icon: EyeOff },
+];
+
+const TEMPLATE_KINDS: { id: TemplateKind; label: string }[] = [
+  { id: "circle", label: "Сфера" },
+  { id: "cone", label: "Конус" },
+  { id: "cube", label: "Куб" },
+  { id: "line", label: "Линия" },
 ];
 
 export function SceneSidebar() {
@@ -26,12 +50,19 @@ export function SceneSidebar() {
     scenes,
     activeScene,
     tool,
+    templateKind,
+    drawColor,
     connected,
     setTool,
+    setTemplateKind,
+    setDrawColor,
     switchScene,
     createScene,
     updateScene,
     createToken,
+    clearDrawings,
+    resetFog,
+    undoLast,
     uploadAsset,
     logout,
   } = useVttStore();
@@ -74,6 +105,26 @@ export function SceneSidebar() {
     });
   };
 
+  const renderToolBtn = (t: { id: ToolMode; label: string; icon: typeof MousePointer2 }) => {
+    const Icon = t.icon;
+    const active = tool === t.id;
+    return (
+      <button
+        key={t.id}
+        type="button"
+        onClick={() => setTool(t.id)}
+        className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition ${
+          active
+            ? "border-amber-500/60 bg-amber-500/15 text-amber-300"
+            : "border-slate-800 bg-slate-950/50 text-slate-300 hover:border-slate-700"
+        }`}
+      >
+        <Icon className="h-3.5 w-3.5 shrink-0" />
+        <span className="truncate">{t.label}</span>
+      </button>
+    );
+  };
+
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-slate-800 bg-slate-900/95">
       {/* Header */}
@@ -101,30 +152,72 @@ export function SceneSidebar() {
 
       {/* Tools */}
       <div className="border-b border-slate-800 p-3 space-y-2">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-          Инструменты
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Инструменты
+          </span>
+          <button
+            type="button"
+            onClick={() => void undoLast()}
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            title="Отменить (Ctrl+Z)"
+          >
+            <Undo2 className="h-3 w-3" />
+            Ctrl+Z
+          </button>
         </div>
+
         <div className="grid grid-cols-2 gap-1.5">
-          {TOOLS.map((t) => {
-            const Icon = t.icon;
-            const active = tool === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTool(t.id)}
-                className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition ${
-                  active
-                    ? "border-amber-500/60 bg-amber-500/15 text-amber-300"
-                    : "border-slate-800 bg-slate-950/50 text-slate-300 hover:border-slate-700"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span className="truncate">{t.label}</span>
-              </button>
-            );
-          })}
+          {BASE_TOOLS.map(renderToolBtn)}
+          {isDm && DM_TOOLS.map(renderToolBtn)}
         </div>
+
+        {(tool === "template" || tool === "draw") && (
+          <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-2 space-y-1.5">
+            {tool === "template" && (
+              <div className="grid grid-cols-2 gap-1">
+                {TEMPLATE_KINDS.map((k) => (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setTemplateKind(k.id)}
+                    className={`rounded-md py-1 text-[10px] font-medium border transition ${
+                      templateKind === k.id
+                        ? "border-amber-500/50 bg-amber-500/20 text-amber-300"
+                        : "border-slate-800 bg-slate-900 text-slate-400"
+                    }`}
+                  >
+                    {k.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1.5">
+                {["#f97316", "#ef4444", "#3b82f6", "#22c55e", "#a855f7", "#eab308"].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setDrawColor(c)}
+                    className={`h-4 w-4 rounded-full ${drawColor === c ? "ring-2 ring-white" : "opacity-70"}`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+              {isDm && (
+                <button
+                  type="button"
+                  onClick={() => void clearDrawings(tool === "template" ? "templates" : "drawings")}
+                  className="text-slate-400 hover:text-red-300"
+                  title="Очистить слой"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {isDm && (
           <button
             type="button"
@@ -202,6 +295,52 @@ export function SceneSidebar() {
                     Загрузить карту
                   </button>
 
+                  {/* Fog & Lighting toggles */}
+                  <div className="space-y-1 pt-1 border-t border-slate-800/80 text-[11px]">
+                    <label className="flex items-center justify-between text-slate-300 cursor-pointer">
+                      <span>Туман войны</span>
+                      <input
+                        type="checkbox"
+                        checked={activeScene.fogEnabled}
+                        onChange={(e) =>
+                          void updateScene({ id: activeScene.id, fogEnabled: e.target.checked })
+                        }
+                        className="accent-amber-500"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between text-slate-300 cursor-pointer">
+                      <span>Стены и зрение</span>
+                      <input
+                        type="checkbox"
+                        checked={activeScene.lightingEnabled}
+                        onChange={(e) =>
+                          void updateScene({ id: activeScene.id, lightingEnabled: e.target.checked })
+                        }
+                        className="accent-amber-500"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between text-slate-300 cursor-pointer">
+                      <span>Общий свет</span>
+                      <input
+                        type="checkbox"
+                        checked={activeScene.globalLight}
+                        onChange={(e) =>
+                          void updateScene({ id: activeScene.id, globalLight: e.target.checked })
+                        }
+                        className="accent-amber-500"
+                      />
+                    </label>
+                    {activeScene.fogEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => void resetFog()}
+                        className="w-full rounded-md border border-slate-700 bg-slate-800 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+                      >
+                        Сбросить ручной туман
+                      </button>
+                    )}
+                  </div>
+
                   <div>
                     <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
                       <span>Клетка (px)</span>
@@ -276,8 +415,7 @@ export function SceneSidebar() {
 
       {/* Hints */}
       <div className="border-t border-slate-800 px-3 py-2 text-[10px] text-slate-500 leading-relaxed">
-        ПКМ — пинг • Колесо — зум • Alt — без сетки
-        {isDm && " • Drag&Drop PNG → токен"}
+        Клик по двери — открыть • ПКМ — пинг • WASD — шаг
       </div>
     </aside>
   );

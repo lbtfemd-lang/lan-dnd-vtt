@@ -11,18 +11,35 @@ import type {
   ChatMessage,
   ChatVisibility,
   ClientToServerEvents,
+  DoorState,
+  Drawing,
+  DrawingKind,
   Encounter,
   EncounterEntry,
+  FogStroke,
   Scene,
   ServerToClientEvents,
   SessionSnapshot,
   Token,
   UserPublic,
   UserRole,
+  Wall,
+  WallKind,
 } from "@vtt/shared";
 
-export type ToolMode = "select" | "ruler" | "ping" | "pan";
+export type ToolMode =
+  | "select"
+  | "ruler"
+  | "ping"
+  | "pan"
+  | "wall"
+  | "door"
+  | "template"
+  | "draw"
+  | "fogReveal"
+  | "fogHide";
 export type RightTab = "chat" | "combat" | "actors";
+export type TemplateKind = "circle" | "cone" | "cube" | "line";
 
 export interface PingEffect {
   id: string;
@@ -54,6 +71,9 @@ interface VttState {
   activeScene: Scene | null;
   tokens: Token[];
   actors: Actor[];
+  walls: Wall[];
+  drawings: Drawing[];
+  fogStrokes: FogStroke[];
   encounter: Encounter | null;
   previewPositions: Record<string, { x: number; y: number }>;
   messages: ChatMessage[];
@@ -61,6 +81,8 @@ interface VttState {
   pullRequest: PullRequest | null;
 
   tool: ToolMode;
+  templateKind: TemplateKind;
+  drawColor: string;
   rightTab: RightTab;
   selectedTokenId: string | null;
   openActorId: string | null;
@@ -74,6 +96,8 @@ interface VttState {
   }) => Promise<boolean>;
   logout: () => void;
   setTool: (tool: ToolMode) => void;
+  setTemplateKind: (kind: TemplateKind) => void;
+  setDrawColor: (color: string) => void;
   setRightTab: (tab: RightTab) => void;
   setSelectedTokenId: (id: string | null) => void;
   setOpenActorId: (id: string | null) => void;
@@ -133,6 +157,30 @@ interface VttState {
   removeEncounterEntry: (entryId: string) => Promise<void>;
   rollAllInitiative: () => Promise<void>;
 
+  upsertWall: (payload: {
+    id?: string;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    kind: WallKind;
+    doorState?: DoorState | null;
+  }) => Promise<void>;
+  deleteWall: (id: string) => Promise<void>;
+  toggleDoor: (id: string, state?: DoorState) => Promise<void>;
+  createDrawing: (payload: {
+    layer: "drawings" | "templates" | "gm";
+    kind: DrawingKind;
+    data: Record<string, unknown>;
+    color?: string;
+    fillAlpha?: number;
+  }) => Promise<void>;
+  deleteDrawing: (id: string) => Promise<void>;
+  clearDrawings: (layer?: "drawings" | "templates" | "gm") => Promise<void>;
+  addFogStroke: (mode: "reveal" | "hide", x: number, y: number, width: number, height: number) => Promise<void>;
+  resetFog: () => Promise<void>;
+  undoLast: () => Promise<void>;
+
   pingCamera: (x: number, y: number) => void;
   pullCamera: (x: number, y: number) => void;
   uploadAsset: (file: File, kind: AssetKind) => Promise<AssetPublic | null>;
@@ -151,6 +199,9 @@ function applySnapshot(set: (partial: Partial<VttState>) => void, snap: SessionS
     activeScene: snap.activeScene,
     tokens: snap.tokens,
     actors: snap.actors,
+    walls: snap.walls,
+    drawings: snap.drawings,
+    fogStrokes: snap.fogStrokes,
     encounter: snap.encounter,
     messages: snap.messages,
     previewPositions: {},
@@ -173,6 +224,9 @@ export const useVttStore = create<VttState>((set, get) => ({
   activeScene: null,
   tokens: [],
   actors: [],
+  walls: [],
+  drawings: [],
+  fogStrokes: [],
   encounter: null,
   previewPositions: {},
   messages: [],
@@ -180,6 +234,8 @@ export const useVttStore = create<VttState>((set, get) => ({
   pullRequest: null,
 
   tool: "select",
+  templateKind: "circle",
+  drawColor: "#f97316",
   rightTab: "chat",
   selectedTokenId: null,
   openActorId: null,
@@ -214,10 +270,13 @@ export const useVttStore = create<VttState>((set, get) => ({
         }));
       });
 
-      socket.on("scene:switched", ({ scene, tokens, encounter }) => {
+      socket.on("scene:switched", ({ scene, tokens, walls, drawings, fogStrokes, encounter }) => {
         set({
           activeScene: scene,
           tokens,
+          walls,
+          drawings,
+          fogStrokes,
           encounter,
           previewPositions: {},
           selectedTokenId: null,
@@ -293,6 +352,52 @@ export const useVttStore = create<VttState>((set, get) => ({
           actors: state.actors.filter((a) => a.id !== id),
           openActorId: state.openActorId === id ? null : state.openActorId,
         }));
+      });
+
+      socket.on("wall:upserted", (wall) => {
+        set((state) => {
+          if (state.activeScene?.id !== wall.sceneId) return state;
+          const exists = state.walls.some((w) => w.id === wall.id);
+          return {
+            walls: exists ? state.walls.map((w) => (w.id === wall.id ? wall : w)) : [...state.walls, wall],
+          };
+        });
+      });
+
+      socket.on("wall:deleted", ({ id }) => {
+        set((state) => ({ walls: state.walls.filter((w) => w.id !== id) }));
+      });
+
+      socket.on("drawing:created", (drawing) => {
+        set((state) => {
+          if (state.activeScene?.id !== drawing.sceneId) return state;
+          if (state.drawings.some((d) => d.id === drawing.id)) return state;
+          return { drawings: [...state.drawings, drawing] };
+        });
+      });
+
+      socket.on("drawing:deleted", ({ id }) => {
+        set((state) => ({ drawings: state.drawings.filter((d) => d.id !== id) }));
+      });
+
+      socket.on("drawing:cleared", ({ sceneId, layer }) => {
+        set((state) => {
+          if (state.activeScene?.id !== sceneId) return state;
+          return {
+            drawings: layer ? state.drawings.filter((d) => d.layer !== layer) : [],
+          };
+        });
+      });
+
+      socket.on("fog:stroked", (stroke) => {
+        set((state) => {
+          if (state.activeScene?.id !== stroke.sceneId) return state;
+          return { fogStrokes: [...state.fogStrokes, stroke] };
+        });
+      });
+
+      socket.on("fog:reset", ({ sceneId }) => {
+        set((state) => (state.activeScene?.id === sceneId ? { fogStrokes: [] } : state));
       });
 
       socket.on("encounter:updated", (encounter) => {
@@ -371,6 +476,8 @@ export const useVttStore = create<VttState>((set, get) => ({
   },
 
   setTool: (tool) => set({ tool }),
+  setTemplateKind: (templateKind) => set({ templateKind }),
+  setDrawColor: (drawColor) => set({ drawColor }),
   setRightTab: (rightTab) => set({ rightTab }),
   setSelectedTokenId: (id) => set({ selectedTokenId: id }),
   setOpenActorId: (id) => set({ openActorId: id }),
@@ -608,6 +715,104 @@ export const useVttStore = create<VttState>((set, get) => ({
     if (!scene) return;
     get().socket?.emit("encounter:rollInitiative", { sceneId: scene.id }, (res) => {
       if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  upsertWall: async (payload) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit(
+      "wall:upsert",
+      {
+        sceneId: scene.id,
+        id: payload.id,
+        x1: payload.x1,
+        y1: payload.y1,
+        x2: payload.x2,
+        y2: payload.y2,
+        kind: payload.kind,
+        doorState: payload.doorState ?? (payload.kind === "door" ? "closed" : null),
+        blocksLight: payload.kind !== "window",
+        blocksSight: payload.kind !== "window",
+        blocksMovement: true,
+      },
+      (res) => {
+        if (!res.ok) get().showToast("error", res.error);
+      }
+    );
+  },
+
+  deleteWall: async (id) => {
+    get().socket?.emit("wall:delete", { id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  toggleDoor: async (id, state) => {
+    get().socket?.emit("door:toggle", { id, state }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  createDrawing: async (payload) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit(
+      "drawing:create",
+      {
+        sceneId: scene.id,
+        layer: payload.layer,
+        kind: payload.kind,
+        data: payload.data,
+        color: payload.color ?? get().drawColor,
+        fillAlpha: payload.fillAlpha ?? 0.28,
+        hidden: false,
+      },
+      (res) => {
+        if (!res.ok) get().showToast("error", res.error);
+      }
+    );
+  },
+
+  deleteDrawing: async (id) => {
+    get().socket?.emit("drawing:delete", { id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  clearDrawings: async (layer) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("drawing:clear", { sceneId: scene.id, layer }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  addFogStroke: async (mode, x, y, width, height) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("fog:stroke", { sceneId: scene.id, mode, x, y, width, height }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  resetFog: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("fog:reset", { sceneId: scene.id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  undoLast: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("history:undo", { sceneId: scene.id }, (res) => {
+      if (!res.ok) {
+        get().showToast("error", res.error);
+        return;
+      }
+      get().showToast("info", `Отменено: ${res.data.label}`);
     });
   },
 

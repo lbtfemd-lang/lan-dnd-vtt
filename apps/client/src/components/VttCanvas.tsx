@@ -1,7 +1,16 @@
 import { useEffect, useRef } from "react";
 import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
-import { DND_CONDITIONS, measureDistanceUnits, snapPointToGrid, type Token } from "@vtt/shared";
+import {
+  DND_CONDITIONS,
+  distanceToSegment,
+  measureDistanceUnits,
+  snapPointToGrid,
+  type Drawing,
+  type Token,
+  type Wall,
+} from "@vtt/shared";
 import { useVttStore } from "../store";
+import { computeVisibilityPolygon } from "../lib/visibility";
 
 const STATUS_COLORS: Record<string, number> = {
   healthy: 0x22c55e,
@@ -16,13 +25,98 @@ function parseHexColor(hex: string, fallback = 0x4f8cff): number {
   return Number.isNaN(num) ? fallback : num;
 }
 
+function snapToGridCorner(x: number, y: number, gridSize: number, offsetX = 0, offsetY = 0) {
+  return {
+    x: offsetX + Math.round((x - offsetX) / gridSize) * gridSize,
+    y: offsetY + Math.round((y - offsetY) / gridSize) * gridSize,
+  };
+}
+
+function drawShape(
+  g: Graphics,
+  kind: Drawing["kind"],
+  data: Record<string, unknown>,
+  color: number,
+  fillAlpha: number
+) {
+  if (kind === "circle") {
+    const cx = Number(data.x ?? 0);
+    const cy = Number(data.y ?? 0);
+    const r = Number(data.radius ?? 0);
+    if (r < 2) return;
+    g.circle(cx, cy, r).fill({ color, alpha: fillAlpha });
+    g.circle(cx, cy, r).stroke({ color, width: 2.5, alpha: 0.9 });
+  } else if (kind === "cube" || kind === "rect") {
+    const x = Number(data.x ?? 0);
+    const y = Number(data.y ?? 0);
+    const w = Number(data.width ?? 0);
+    const h = Number(data.height ?? w);
+    g.rect(x, y, w, h).fill({ color, alpha: fillAlpha });
+    g.rect(x, y, w, h).stroke({ color, width: 2.5, alpha: 0.9 });
+  } else if (kind === "cone") {
+    const x1 = Number(data.x1 ?? 0);
+    const y1 = Number(data.y1 ?? 0);
+    const x2 = Number(data.x2 ?? 0);
+    const y2 = Number(data.y2 ?? 0);
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    if (len < 4) return;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const halfSpread = 0.4636; // ~53.1° standard D&D 5e cone (width = length)
+    g.poly([
+      x1,
+      y1,
+      x1 + Math.cos(angle - halfSpread) * len,
+      y1 + Math.sin(angle - halfSpread) * len,
+      x1 + Math.cos(angle + halfSpread) * len,
+      y1 + Math.sin(angle + halfSpread) * len,
+    ]).fill({ color, alpha: fillAlpha });
+    g.poly([
+      x1,
+      y1,
+      x1 + Math.cos(angle - halfSpread) * len,
+      y1 + Math.sin(angle - halfSpread) * len,
+      x1 + Math.cos(angle + halfSpread) * len,
+      y1 + Math.sin(angle + halfSpread) * len,
+    ]).stroke({ color, width: 2.5, alpha: 0.9 });
+  } else if (kind === "line") {
+    const x1 = Number(data.x1 ?? 0);
+    const y1 = Number(data.y1 ?? 0);
+    const x2 = Number(data.x2 ?? 0);
+    const y2 = Number(data.y2 ?? 0);
+    const width = Number(data.width ?? 30);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 4) return;
+    const nx = (-dy / len) * (width / 2);
+    const ny = (dx / len) * (width / 2);
+    const pts = [x1 + nx, y1 + ny, x2 + nx, y2 + ny, x2 - nx, y2 - ny, x1 - nx, y1 - ny];
+    g.poly(pts).fill({ color, alpha: fillAlpha });
+    g.poly(pts).stroke({ color, width: 2.5, alpha: 0.9 });
+  } else if (kind === "freehand") {
+    const pts = Array.isArray(data.points) ? (data.points as { x: number; y: number }[]) : [];
+    if (pts.length < 2) return;
+    g.moveTo(pts[0]!.x, pts[0]!.y);
+    for (let i = 1; i < pts.length; i++) {
+      g.lineTo(pts[i]!.x, pts[i]!.y);
+    }
+    g.stroke({ color, width: 4, alpha: 0.9, cap: "round", join: "round" });
+  }
+}
+
 export function VttCanvas() {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const exploredCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const exploredSceneRef = useRef<string | null>(null);
+
   const appRef = useRef<Application | null>(null);
   const worldRef = useRef<Container | null>(null);
   const bgLayerRef = useRef<Container | null>(null);
   const gridLayerRef = useRef<Graphics | null>(null);
+  const drawingLayerRef = useRef<Graphics | null>(null);
   const tokenLayerRef = useRef<Container | null>(null);
+  const wallLayerRef = useRef<Graphics | null>(null);
   const overlayLayerRef = useRef<Graphics | null>(null);
   const rulerTextRef = useRef<Text | null>(null);
   const pingLayerRef = useRef<Graphics | null>(null);
@@ -31,6 +125,9 @@ export function VttCanvas() {
 
   const activeScene = useVttStore((s) => s.activeScene);
   const tokens = useVttStore((s) => s.tokens);
+  const walls = useVttStore((s) => s.walls);
+  const drawings = useVttStore((s) => s.drawings);
+  const fogStrokes = useVttStore((s) => s.fogStrokes);
   const encounter = useVttStore((s) => s.encounter);
   const previewPositions = useVttStore((s) => s.previewPositions);
   const selectedTokenId = useVttStore((s) => s.selectedTokenId);
@@ -51,6 +148,133 @@ export function VttCanvas() {
     };
   };
 
+  // Renders dynamic lighting / fog of war onto an aligned overlay 2D canvas
+  const renderFogAndLighting = () => {
+    const fogCanvas = fogCanvasRef.current;
+    const el = containerRef.current;
+    const world = worldRef.current;
+    const state = useVttStore.getState();
+    const scene = state.activeScene;
+    if (!fogCanvas || !el || !world || !scene) return;
+
+    const rect = el.getBoundingClientRect();
+    if (fogCanvas.width !== Math.round(rect.width) || fogCanvas.height !== Math.round(rect.height)) {
+      fogCanvas.width = Math.max(1, Math.round(rect.width));
+      fogCanvas.height = Math.max(1, Math.round(rect.height));
+    }
+
+    const ctx = fogCanvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, fogCanvas.width, fogCanvas.height);
+
+    const needsFog = scene.fogEnabled || (scene.lightingEnabled && !scene.globalLight);
+    if (!needsFog) return;
+
+    const isDm = state.me?.role === "dm";
+    const scale = world.scale.x;
+
+    // Ensure explored memory canvas exists for this scene
+    if (!exploredCanvasRef.current || exploredSceneRef.current !== scene.id) {
+      const mem = document.createElement("canvas");
+      mem.width = scene.width;
+      mem.height = scene.height;
+      exploredCanvasRef.current = mem;
+      exploredSceneRef.current = scene.id;
+    }
+    const memCanvas = exploredCanvasRef.current;
+    const memCtx = memCanvas.getContext("2d")!;
+
+    // Compute visibility polygons for light/vision tokens
+    const visPolys: { x: number; y: number; poly: [number, number][]; radiusPx: number }[] = [];
+    if (scene.lightingEnabled) {
+      const viewerTokens = state.tokens.filter((t) => {
+        if (t.layer !== "tokens") return false;
+        const hasSight = t.visionRange > 0 || t.darkvisionRange > 0 || t.lightBrightRange > 0 || t.lightDimRange > 0;
+        if (!hasSight) return false;
+        if (isDm) return true;
+        return t.controlledByUserIds.length === 0 || t.controlledByUserIds.includes(state.me?.id ?? "");
+      });
+
+      const pxPerUnit = scene.gridSize / scene.cellDistance;
+      for (const t of viewerTokens) {
+        const preview = state.previewPositions[t.id];
+        const ox = preview?.x ?? t.x;
+        const oy = preview?.y ?? t.y;
+        const rangeUnits = Math.max(t.visionRange, t.darkvisionRange, t.lightDimRange, t.lightBrightRange, 30);
+        const radiusPx = rangeUnits * pxPerUnit;
+        const poly = computeVisibilityPolygon({ x: ox, y: oy }, state.walls, scene.width, scene.height, radiusPx);
+        visPolys.push({ x: ox, y: oy, poly, radiusPx });
+
+        // Paint into explored memory
+        memCtx.save();
+        memCtx.fillStyle = "#ffffff";
+        memCtx.beginPath();
+        if (poly.length > 2) {
+          memCtx.moveTo(poly[0]![0], poly[0]![1]);
+          for (let i = 1; i < poly.length; i++) memCtx.lineTo(poly[i]![0], poly[i]![1]);
+          memCtx.closePath();
+        }
+        memCtx.fill();
+        memCtx.restore();
+      }
+    }
+
+    // Apply camera transform
+    ctx.save();
+    ctx.translate(world.x, world.y);
+    ctx.scale(scale, scale);
+
+    // Base darkness veil covering the scene
+    ctx.fillStyle = isDm ? "rgba(2, 6, 23, 0.42)" : "rgba(2, 6, 23, 0.96)";
+    ctx.fillRect(0, 0, scene.width, scene.height);
+
+    // Memory of explored rooms (semi-transparent cut)
+    if (scene.lightingEnabled && !isDm) {
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 0.35;
+      ctx.drawImage(memCanvas, 0, 0);
+      ctx.restore();
+    }
+
+    // Manual fog strokes (reveal / hide)
+    for (const s of state.fogStrokes) {
+      if (s.mode === "reveal") {
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(s.x, s.y, s.width, s.height);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = isDm ? "rgba(2, 6, 23, 0.55)" : "rgba(2, 6, 23, 0.96)";
+        ctx.fillRect(s.x, s.y, s.width, s.height);
+      }
+    }
+
+    // Dynamic line-of-sight cutouts
+    if (visPolys.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "destination-out";
+      for (const v of visPolys) {
+        if (v.poly.length < 3) continue;
+        const grad = ctx.createRadialGradient(v.x, v.y, v.radiusPx * 0.15, v.x, v.y, v.radiusPx);
+        grad.addColorStop(0, "rgba(255,255,255,1)");
+        grad.addColorStop(0.8, "rgba(255,255,255,0.92)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(v.poly[0]![0], v.poly[0]![1]);
+        for (let i = 1; i < v.poly.length; i++) ctx.lineTo(v.poly[i]![0], v.poly[i]![1]);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  };
+
   // Initialize PixiJS application once
   useEffect(() => {
     const el = containerRef.current;
@@ -62,6 +286,8 @@ export function VttCanvas() {
     let isPanning = false;
     let panStart = { x: 0, y: 0, worldX: 0, worldY: 0 };
     let rulerStart: { x: number; y: number } | null = null;
+    let shapeStart: { x: number; y: number } | null = null;
+    let freehandPoints: { x: number; y: number }[] = [];
     let spaceHeld = false;
 
     let draggingToken: {
@@ -73,8 +299,10 @@ export function VttCanvas() {
       lastPreviewAt: number;
     } | null = null;
 
-    const clearRuler = () => {
+    const clearOverlay = () => {
       rulerStart = null;
+      shapeStart = null;
+      freehandPoints = [];
       overlayLayerRef.current?.clear();
       if (rulerTextRef.current) rulerTextRef.current.visible = false;
     };
@@ -102,6 +330,22 @@ export function VttCanvas() {
       label.visible = true;
     };
 
+    const findDoorAt = (pt: { x: number; y: number }, wallsList: Wall[]) => {
+      const threshold = 16 / (worldRef.current?.scale.x || 1);
+      return wallsList.find(
+        (w) =>
+          (w.kind === "door" || w.kind === "secret_door") &&
+          distanceToSegment(pt, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }) <= threshold
+      );
+    };
+
+    const findWallAt = (pt: { x: number; y: number }, wallsList: Wall[]) => {
+      const threshold = 12 / (worldRef.current?.scale.x || 1);
+      return wallsList.find(
+        (w) => distanceToSegment(pt, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }) <= threshold
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.target instanceof HTMLInputElement ||
@@ -112,7 +356,13 @@ export function VttCanvas() {
       }
       const state = useVttStore.getState();
 
-      // Shift+Space advances combat turn for DM
+      // Ctrl+Z => undo last action
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        void state.undoLast();
+        return;
+      }
+
       if (e.code === "Space" && e.shiftKey && state.me?.role === "dm" && state.encounter?.active) {
         e.preventDefault();
         void state.nextTurn();
@@ -122,7 +372,7 @@ export function VttCanvas() {
       if (e.code === "Space") {
         spaceHeld = true;
       } else if (e.key === "Escape") {
-        clearRuler();
+        clearOverlay();
         state.setTool("select");
       } else if (e.key.toLowerCase() === "m") {
         state.setTool("ruler");
@@ -131,7 +381,6 @@ export function VttCanvas() {
       } else if (e.key.toLowerCase() === "p") {
         state.setTool("ping");
       } else if (state.selectedTokenId && state.activeScene && !state.openActorId) {
-        // WASD / Arrow keys move selected token by 1 grid cell
         let dx = 0;
         let dy = 0;
         const k = e.key.toLowerCase();
@@ -164,7 +413,6 @@ export function VttCanvas() {
       const scene = state.activeScene;
       const pt = getWorldPoint(e.clientX, e.clientY);
 
-      // Middle click or Space+Left or Pan tool => pan map
       if (e.button === 1 || (e.button === 0 && (spaceHeld || state.tool === "pan"))) {
         isPanning = true;
         panStart = { x: e.clientX, y: e.clientY, worldX: world.x, worldY: world.y };
@@ -172,8 +420,15 @@ export function VttCanvas() {
         return;
       }
 
-      // Right click => ping (Shift+Right for DM pulls everyone's camera)
       if (e.button === 2) {
+        // Right-click on wall/door in wall/door tool deletes it for DM
+        if (state.me?.role === "dm" && (state.tool === "wall" || state.tool === "door")) {
+          const hitWall = findWallAt(pt, state.walls);
+          if (hitWall) {
+            void state.deleteWall(hitWall.id);
+            return;
+          }
+        }
         if (e.shiftKey && state.me?.role === "dm") {
           state.pullCamera(pt.x, pt.y);
         } else {
@@ -195,31 +450,65 @@ export function VttCanvas() {
         return;
       }
 
-      // Select / drag token hit-test (top-most first)
-      const hit = [...state.tokens].reverse().find((t) => {
+      if (state.tool === "wall" || state.tool === "door") {
+        shapeStart = e.altKey
+          ? pt
+          : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
+        el.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      if (state.tool === "template" || state.tool === "fogReveal" || state.tool === "fogHide") {
+        shapeStart = pt;
+        el.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      if (state.tool === "draw") {
+        freehandPoints = [pt];
+        el.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      // Select tool: check interactive doors first (only if not clicking directly on a token)
+      const hitToken = [...state.tokens].reverse().find((t) => {
         const halfW = (t.widthCells * scene.gridSize) / 2;
         const halfH = (t.heightCells * scene.gridSize) / 2;
         return Math.abs(pt.x - t.x) <= halfW && Math.abs(pt.y - t.y) <= halfH;
       });
 
-      if (hit) {
-        state.setSelectedTokenId(hit.id);
+      if (!hitToken) {
+        const hitDoor = findDoorAt(pt, state.walls);
+        if (hitDoor) {
+          const nextState =
+            e.shiftKey && state.me?.role === "dm"
+              ? hitDoor.doorState === "locked"
+                ? "closed"
+                : "locked"
+              : undefined;
+          void state.toggleDoor(hitDoor.id, nextState);
+          return;
+        }
+      }
+
+      if (hitToken) {
+        state.setSelectedTokenId(hitToken.id);
         const canDrag =
           state.me?.role === "dm" ||
-          (!hit.locked &&
-            !hit.hidden &&
-            (hit.controlledByUserIds.length === 0 ||
-              hit.controlledByUserIds.includes(state.me?.id ?? "")));
+          (!hitToken.locked &&
+            !hitToken.hidden &&
+            (hitToken.controlledByUserIds.length === 0 ||
+              hitToken.controlledByUserIds.includes(state.me?.id ?? "")));
         if (canDrag) {
           draggingToken = {
-            id: hit.id,
-            offsetX: pt.x - hit.x,
-            offsetY: pt.y - hit.y,
-            startX: hit.x,
-            startY: hit.y,
+            id: hitToken.id,
+            offsetX: pt.x - hitToken.x,
+            offsetY: pt.y - hitToken.y,
+            startX: hitToken.x,
+            startY: hitToken.y,
             lastPreviewAt: 0,
           };
-          rulerStart = { x: hit.x, y: hit.y };
+          rulerStart = { x: hitToken.x, y: hitToken.y };
           el.setPointerCapture(e.pointerId);
         }
       } else {
@@ -234,14 +523,88 @@ export function VttCanvas() {
       if (isPanning) {
         world.x = panStart.worldX + (e.clientX - panStart.x);
         world.y = panStart.worldY + (e.clientY - panStart.y);
+        renderFogAndLighting();
         return;
       }
 
       const pt = getWorldPoint(e.clientX, e.clientY);
       const state = useVttStore.getState();
+      const scene = state.activeScene;
+      const overlay = overlayLayerRef.current;
 
       if (state.tool === "ruler" && rulerStart) {
         drawRuler(pt);
+        return;
+      }
+
+      if ((state.tool === "wall" || state.tool === "door") && shapeStart && scene && overlay) {
+        const end = e.altKey
+          ? pt
+          : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
+        overlay.clear();
+        overlay
+          .moveTo(shapeStart.x, shapeStart.y)
+          .lineTo(end.x, end.y)
+          .stroke({ color: state.tool === "door" ? 0xf59e0b : 0x38bdf8, width: 5 });
+        return;
+      }
+
+      if ((state.tool === "fogReveal" || state.tool === "fogHide") && shapeStart && overlay) {
+        const rx = Math.min(shapeStart.x, pt.x);
+        const ry = Math.min(shapeStart.y, pt.y);
+        const rw = Math.abs(pt.x - shapeStart.x);
+        const rh = Math.abs(pt.y - shapeStart.y);
+        overlay.clear();
+        overlay.rect(rx, ry, rw, rh).fill({
+          color: state.tool === "fogReveal" ? 0x22c55e : 0xef4444,
+          alpha: 0.25,
+        });
+        overlay.rect(rx, ry, rw, rh).stroke({
+          color: state.tool === "fogReveal" ? 0x22c55e : 0xef4444,
+          width: 2,
+        });
+        return;
+      }
+
+      if (state.tool === "template" && shapeStart && scene && overlay) {
+        const colorNum = parseHexColor(state.drawColor, 0xf97316);
+        overlay.clear();
+        if (state.templateKind === "circle") {
+          const r = Math.hypot(pt.x - shapeStart.x, pt.y - shapeStart.y);
+          drawShape(overlay, "circle", { x: shapeStart.x, y: shapeStart.y, radius: r }, colorNum, 0.25);
+          if (rulerTextRef.current) {
+            rulerTextRef.current.text = `${Math.round((r / scene.gridSize) * scene.cellDistance)} ${scene.gridUnit}`;
+            rulerTextRef.current.position.set(pt.x, pt.y - 16);
+            rulerTextRef.current.visible = true;
+          }
+        } else if (state.templateKind === "cube") {
+          const size = Math.max(Math.abs(pt.x - shapeStart.x), Math.abs(pt.y - shapeStart.y));
+          const x = pt.x >= shapeStart.x ? shapeStart.x : shapeStart.x - size;
+          const y = pt.y >= shapeStart.y ? shapeStart.y : shapeStart.y - size;
+          drawShape(overlay, "cube", { x, y, width: size, height: size }, colorNum, 0.25);
+          if (rulerTextRef.current) {
+            rulerTextRef.current.text = `${Math.round((size / scene.gridSize) * scene.cellDistance)} ${scene.gridUnit}`;
+            rulerTextRef.current.position.set(x + size / 2, y - 16);
+            rulerTextRef.current.visible = true;
+          }
+        } else if (state.templateKind === "cone") {
+          drawShape(overlay, "cone", { x1: shapeStart.x, y1: shapeStart.y, x2: pt.x, y2: pt.y }, colorNum, 0.25);
+          const len = Math.hypot(pt.x - shapeStart.x, pt.y - shapeStart.y);
+          if (rulerTextRef.current) {
+            rulerTextRef.current.text = `${Math.round((len / scene.gridSize) * scene.cellDistance)} ${scene.gridUnit}`;
+            rulerTextRef.current.position.set(pt.x, pt.y - 16);
+            rulerTextRef.current.visible = true;
+          }
+        } else if (state.templateKind === "line") {
+          drawShape(overlay, "line", { x1: shapeStart.x, y1: shapeStart.y, x2: pt.x, y2: pt.y, width: scene.gridSize * 0.8 }, colorNum, 0.25);
+        }
+        return;
+      }
+
+      if (state.tool === "draw" && freehandPoints.length > 0 && overlay) {
+        freehandPoints.push(pt);
+        overlay.clear();
+        drawShape(overlay, "freehand", { points: freehandPoints }, parseHexColor(state.drawColor, 0xf97316), 0.9);
         return;
       }
 
@@ -253,7 +616,6 @@ export function VttCanvas() {
           draggingToken.lastPreviewAt = now;
           state.previewMoveToken(draggingToken.id, nx, ny);
         }
-        // Optimistic local position for silky 60 FPS drag
         const tokNode = tokenLayerRef.current?.getChildByLabel(draggingToken.id);
         if (tokNode) {
           tokNode.position.set(nx, ny);
@@ -274,20 +636,89 @@ export function VttCanvas() {
       }
 
       const state = useVttStore.getState();
+      const scene = state.activeScene;
+      const pt = getWorldPoint(e.clientX, e.clientY);
+
       if (state.tool === "ruler") {
-        clearRuler();
+        clearOverlay();
+        return;
+      }
+
+      if ((state.tool === "wall" || state.tool === "door") && shapeStart && scene) {
+        const end = e.altKey
+          ? pt
+          : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
+        const start = shapeStart;
+        clearOverlay();
+        if (Math.hypot(end.x - start.x, end.y - start.y) >= 10) {
+          void state.upsertWall({
+            x1: start.x,
+            y1: start.y,
+            x2: end.x,
+            y2: end.y,
+            kind: state.tool,
+            doorState: state.tool === "door" ? "closed" : null,
+          });
+        }
+        return;
+      }
+
+      if ((state.tool === "fogReveal" || state.tool === "fogHide") && shapeStart) {
+        const rx = Math.min(shapeStart.x, pt.x);
+        const ry = Math.min(shapeStart.y, pt.y);
+        const rw = Math.abs(pt.x - shapeStart.x);
+        const rh = Math.abs(pt.y - shapeStart.y);
+        const mode = state.tool === "fogReveal" ? "reveal" : "hide";
+        clearOverlay();
+        if (rw >= 10 && rh >= 10) {
+          void state.addFogStroke(mode, rx, ry, rw, rh);
+        }
+        return;
+      }
+
+      if (state.tool === "template" && shapeStart && scene) {
+        const start = shapeStart;
+        clearOverlay();
+        let data: Record<string, unknown> = {};
+        if (state.templateKind === "circle") {
+          const r = Math.hypot(pt.x - start.x, pt.y - start.y);
+          if (r < 12) return;
+          data = { x: start.x, y: start.y, radius: r };
+        } else if (state.templateKind === "cube") {
+          const size = Math.max(Math.abs(pt.x - start.x), Math.abs(pt.y - start.y));
+          if (size < 12) return;
+          data = {
+            x: pt.x >= start.x ? start.x : start.x - size,
+            y: pt.y >= start.y ? start.y : start.y - size,
+            width: size,
+            height: size,
+          };
+        } else if (state.templateKind === "cone") {
+          if (Math.hypot(pt.x - start.x, pt.y - start.y) < 12) return;
+          data = { x1: start.x, y1: start.y, x2: pt.x, y2: pt.y };
+        } else {
+          if (Math.hypot(pt.x - start.x, pt.y - start.y) < 12) return;
+          data = { x1: start.x, y1: start.y, x2: pt.x, y2: pt.y, width: scene.gridSize * 0.8 };
+        }
+        void state.createDrawing({ layer: "templates", kind: state.templateKind, data });
+        return;
+      }
+
+      if (state.tool === "draw" && freehandPoints.length > 1) {
+        const pts = freehandPoints.slice(0, 400);
+        clearOverlay();
+        void state.createDrawing({ layer: "drawings", kind: "freehand", data: { points: pts }, fillAlpha: 0 });
         return;
       }
 
       if (draggingToken) {
-        const pt = getWorldPoint(e.clientX, e.clientY);
         const finalX = pt.x - draggingToken.offsetX;
         const finalY = pt.y - draggingToken.offsetY;
         const snap = !e.altKey;
         const moved = Math.hypot(finalX - draggingToken.startX, finalY - draggingToken.startY) > 4;
         const id = draggingToken.id;
         draggingToken = null;
-        clearRuler();
+        clearOverlay();
         try {
           el.releasePointerCapture(e.pointerId);
         } catch {
@@ -316,6 +747,7 @@ export function VttCanvas() {
       world.scale.set(nextScale);
       world.x = mx - worldX * nextScale;
       world.y = my - worldY * nextScale;
+      renderFogAndLighting();
     };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
@@ -334,13 +766,14 @@ export function VttCanvas() {
         return;
       }
 
-      el.innerHTML = "";
       el.appendChild(app.canvas);
 
       const world = new Container();
       const bgLayer = new Container();
       const gridLayer = new Graphics();
+      const drawingLayer = new Graphics();
       const tokenLayer = new Container();
+      const wallLayer = new Graphics();
       const overlayLayer = new Graphics();
       const pingLayer = new Graphics();
       const rulerText = new Text({
@@ -355,19 +788,20 @@ export function VttCanvas() {
       rulerText.anchor.set(0.5);
       rulerText.visible = false;
 
-      world.addChild(bgLayer, gridLayer, tokenLayer, overlayLayer, pingLayer, rulerText);
+      world.addChild(bgLayer, gridLayer, drawingLayer, tokenLayer, wallLayer, overlayLayer, pingLayer, rulerText);
       app.stage.addChild(world);
 
       appRef.current = app;
       worldRef.current = world;
       bgLayerRef.current = bgLayer;
       gridLayerRef.current = gridLayer;
+      drawingLayerRef.current = drawingLayer;
       tokenLayerRef.current = tokenLayer;
+      wallLayerRef.current = wallLayer;
       overlayLayerRef.current = overlayLayer;
       pingLayerRef.current = pingLayer;
       rulerTextRef.current = rulerText;
 
-      // Animate camera pings
       app.ticker.add(() => {
         const g = pingLayerRef.current;
         if (!g) return;
@@ -411,7 +845,7 @@ export function VttCanvas() {
     };
   }, []);
 
-  // Handle DM camera pull
+  // Handle camera pull / local focus
   useEffect(() => {
     if (!pullRequest || !containerRef.current || !worldRef.current) return;
     if (pullRequest.sceneId !== activeScene?.id) return;
@@ -419,6 +853,7 @@ export function VttCanvas() {
     const world = worldRef.current;
     world.x = rect.width / 2 - pullRequest.x * world.scale.x;
     world.y = rect.height / 2 - pullRequest.y * world.scale.y;
+    renderFogAndLighting();
   }, [pullRequest, activeScene?.id]);
 
   // Render scene background + grid
@@ -455,7 +890,6 @@ export function VttCanvas() {
       void loadBg();
     }
 
-    // Draw grid lines
     const { gridSize, gridOffsetX, gridOffsetY, gridColor, gridOpacity, width, height } = activeScene;
     const colorNum = parseHexColor(gridColor, 0xcbd5e1);
     for (let x = gridOffsetX; x <= width; x += gridSize) {
@@ -468,7 +902,6 @@ export function VttCanvas() {
     }
     gridLayer.stroke({ color: colorNum, width: 1, alpha: gridOpacity });
 
-    // Center camera on first load of a scene
     if (world && el && cameraInitializedForSceneRef.current !== activeScene.id) {
       cameraInitializedForSceneRef.current = activeScene.id;
       const rect = el.getBoundingClientRect();
@@ -478,7 +911,53 @@ export function VttCanvas() {
       world.x = rect.width / 2 - (activeScene.width * scale) / 2;
       world.y = rect.height / 2 - (activeScene.height * scale) / 2;
     }
+
+    renderFogAndLighting();
   }, [activeScene]);
+
+  // Render drawings & spell templates
+  useEffect(() => {
+    const g = drawingLayerRef.current;
+    if (!g) return;
+    g.clear();
+    for (const d of drawings) {
+      drawShape(g, d.kind, d.data, parseHexColor(d.color, 0xf97316), d.fillAlpha);
+    }
+  }, [drawings]);
+
+  // Render walls & interactive doors
+  useEffect(() => {
+    const g = wallLayerRef.current;
+    if (!g) return;
+    g.clear();
+    const isDm = useVttStore.getState().me?.role === "dm";
+    for (const w of walls) {
+      if (w.kind === "door" || w.kind === "secret_door") {
+        const color =
+          w.doorState === "open"
+            ? 0x22c55e
+            : w.doorState === "locked"
+            ? 0xef4444
+            : 0xf59e0b;
+        g.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2).stroke({
+          color,
+          width: w.doorState === "open" ? 4 : 8,
+          alpha: w.doorState === "open" ? 0.55 : 0.95,
+        });
+        const mx = (w.x1 + w.x2) / 2;
+        const my = (w.y1 + w.y2) / 2;
+        g.circle(mx, my, 8).fill({ color });
+        g.circle(mx, my, 8).stroke({ color: 0x020617, width: 2 });
+      } else if (isDm || !activeScene?.lightingEnabled) {
+        g.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2).stroke({
+          color: 0x38bdf8,
+          width: 4,
+          alpha: isDm ? 0.75 : 0.35,
+        });
+      }
+    }
+    renderFogAndLighting();
+  }, [walls, activeScene?.lightingEnabled]);
 
   // Render tokens
   useEffect(() => {
@@ -499,7 +978,6 @@ export function VttCanvas() {
       const isSelected = t.id === selectedTokenId;
       const isActiveTurn = t.id === activeTurnTokenId;
 
-      // Active combat turn glow ring
       if (isActiveTurn) {
         const turnRing = new Graphics();
         turnRing.circle(0, 0, radius + 11).fill({ color: 0xf59e0b, alpha: 0.22 });
@@ -507,14 +985,12 @@ export function VttCanvas() {
         container.addChild(turnRing);
       }
 
-      // Selection ring
       if (isSelected) {
         const ring = new Graphics();
         ring.circle(0, 0, radius + 5).stroke({ color: 0x38bdf8, width: 3 });
         container.addChild(ring);
       }
 
-      // Base token disc
       const disc = new Graphics();
       disc.circle(0, 0, radius).fill({ color: baseColor });
       disc.circle(0, 0, radius).stroke({
@@ -523,7 +999,6 @@ export function VttCanvas() {
       });
       container.addChild(disc);
 
-      // Token image sprite masked as circle
       if (t.imageUrl) {
         const url = t.imageUrl;
         const applySprite = (tex: Texture) => {
@@ -546,23 +1021,19 @@ export function VttCanvas() {
           });
         }
       } else {
-        // Initials
-        const initials = t.name.slice(0, 2).toUpperCase();
         const txt = new Text({
-          text: initials,
+          text: t.name.slice(0, 2).toUpperCase(),
           style: { fontSize: Math.max(12, radius * 0.65), fontWeight: "bold", fill: 0xffffff },
         });
         txt.anchor.set(0.5);
         container.addChild(txt);
       }
 
-      // HP bar (exact if allowed, else status color pill)
       if (t.hpCurrent !== null && t.hpMax !== null && t.hpMax > 0) {
         const barW = size * 0.78;
         const barH = 7;
         const ratio = Math.max(0, Math.min(1, t.hpCurrent / t.hpMax));
-        const barColor =
-          ratio > 0.6 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444;
+        const barColor = ratio > 0.6 ? 0x22c55e : ratio > 0.25 ? 0xf59e0b : 0xef4444;
         const bar = new Graphics();
         bar.roundRect(-barW / 2, radius - 2, barW, barH, 3).fill({ color: 0x0f172a, alpha: 0.9 });
         bar.roundRect(-barW / 2 + 1, radius - 1, Math.max(0, (barW - 2) * ratio), barH - 2, 2).fill({
@@ -578,7 +1049,6 @@ export function VttCanvas() {
         container.addChild(dot);
       }
 
-      // Condition badges around top edge
       if (t.conditions.length > 0) {
         t.conditions.slice(0, 4).forEach((condId, i) => {
           const def = DND_CONDITIONS.find((c) => c.id === condId);
@@ -599,7 +1069,6 @@ export function VttCanvas() {
         });
       }
 
-      // Movement used pill during active combat
       if (encounter?.active && t.moveUsedCells > 0 && (isSelected || isActiveTurn)) {
         const moveUnits = Number((t.moveUsedCells * activeScene.cellDistance).toFixed(1));
         const mvText = new Text({
@@ -616,7 +1085,6 @@ export function VttCanvas() {
         container.addChild(mvText);
       }
 
-      // Token nameplate
       const nameTag = new Text({
         text: t.hidden ? `👁 ${t.name}` : t.name,
         style: {
@@ -634,9 +1102,14 @@ export function VttCanvas() {
     };
 
     tokens.forEach(drawToken);
+    renderFogAndLighting();
   }, [tokens, previewPositions, selectedTokenId, activeScene, activeTurnTokenId, encounter?.active]);
 
-  // Drag-and-drop image from Windows Explorer onto canvas => upload & create token
+  // Re-render fog when manual strokes change
+  useEffect(() => {
+    renderFogAndLighting();
+  }, [fogStrokes]);
+
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     const state = useVttStore.getState();
@@ -668,16 +1141,21 @@ export function VttCanvas() {
   const cursorClass =
     tool === "pan"
       ? "cursor-grab active:cursor-grabbing"
-      : tool === "ruler" || tool === "ping"
+      : tool !== "select"
       ? "cursor-crosshair"
       : "cursor-default";
 
   return (
     <div
-      ref={containerRef}
+      className={`relative h-full w-full overflow-hidden bg-slate-950 ${cursorClass}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
-      className={`relative h-full w-full overflow-hidden bg-slate-950 ${cursorClass}`}
-    />
+    >
+      <div ref={containerRef} className="h-full w-full" />
+      <canvas
+        ref={fogCanvasRef}
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      />
+    </div>
   );
 }

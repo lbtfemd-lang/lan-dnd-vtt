@@ -53,3 +53,24 @@ export function measureDistanceUnits(
 ): number {
   return Number((measureDistanceCells(from, to, gridSize, rule) * cellDistance).toFixed(1));
 }
+
+function cross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+export function segmentsIntersect(a1: Point, a2: Point, b1: Point, b2: Point): boolean {
+  const d1 = cross(b1.x, b1.y, b2.x, b2.y, a1.x, a1.y);
+  const d2 = cross(b1.x, b1.y, b2.x, b2.y, a2.x, a2.y);
+  const d3 = cross(a1.x, a1.y, a2.x, a2.y, b1.x, b1.y);
+  const d4 = cross(a1.x, a1.y, a2.x, a2.y, b2.x, b2.y);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+export function distanceToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}

@@ -11,21 +11,26 @@ import {
   CampaignPublicSchema,
   ChatMessageSchema,
   ChatVisibilitySchema,
+  DoorStateSchema,
+  DrawingKindSchema,
   DrawingSchema,
   EncounterEntrySchema,
   EncounterSchema,
+  FogStrokeSchema,
   GridUnitSchema,
   SceneSchema,
   TokenLayerSchema,
   TokenSchema,
   UserPublicSchema,
   UserRoleSchema,
+  WallKindSchema,
   WallSchema,
   type CampaignPublic,
   type ChatMessage,
   type Drawing,
   type Encounter,
   type EncounterEntry,
+  type FogStroke,
   type Scene,
   type Token,
   type UserPublic,
@@ -120,8 +125,51 @@ export const TokenUpdatePayloadSchema = z.object({
   hpTemp: z.number().int().nullable().optional(),
   conditions: z.array(z.string()).optional(),
   moveUsedCells: z.number().min(0).optional(),
+  visionRange: z.number().min(0).optional(),
+  darkvisionRange: z.number().min(0).optional(),
+  lightBrightRange: z.number().min(0).optional(),
+  lightDimRange: z.number().min(0).optional(),
+  lightColor: z.string().optional(),
   barMode: BarModeSchema.optional(),
   controlledByUserIds: z.array(z.string()).optional(),
+});
+
+export const WallUpsertPayloadSchema = z.object({
+  id: z.string().optional(),
+  sceneId: z.string(),
+  x1: z.number(),
+  y1: z.number(),
+  x2: z.number(),
+  y2: z.number(),
+  kind: WallKindSchema.default("wall"),
+  doorState: DoorStateSchema.nullable().default(null),
+  blocksLight: z.boolean().default(true),
+  blocksSight: z.boolean().default(true),
+  blocksMovement: z.boolean().default(true),
+});
+
+export const DoorTogglePayloadSchema = z.object({
+  id: z.string(),
+  state: DoorStateSchema.optional(),
+});
+
+export const DrawingCreatePayloadSchema = z.object({
+  sceneId: z.string(),
+  layer: z.enum(["drawings", "templates", "gm"]).default("templates"),
+  kind: DrawingKindSchema,
+  data: z.record(z.unknown()),
+  color: z.string().default("#f97316"),
+  fillAlpha: z.number().min(0).max(1).default(0.28),
+  hidden: z.boolean().default(false),
+});
+
+export const FogStrokeCreatePayloadSchema = z.object({
+  sceneId: z.string(),
+  mode: z.enum(["reveal", "hide"]),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
 });
 
 export const ActorCreatePayloadSchema = z.object({
@@ -212,6 +260,7 @@ export type SessionSnapshot = {
   actors: Actor[];
   walls: Wall[];
   drawings: Drawing[];
+  fogStrokes: FogStroke[];
   encounter: Encounter | null;
   messages: ChatMessage[];
 };
@@ -302,6 +351,42 @@ export interface ClientToServerEvents {
     payload: { sceneId: string; entryIds?: string[] },
     ack: (res: AckResponse<Encounter>) => void
   ) => void;
+  "wall:upsert": (
+    payload: z.infer<typeof WallUpsertPayloadSchema>,
+    ack: (res: AckResponse<Wall>) => void
+  ) => void;
+  "wall:delete": (
+    payload: { id: string },
+    ack: (res: AckResponse<{ id: string }>) => void
+  ) => void;
+  "door:toggle": (
+    payload: z.infer<typeof DoorTogglePayloadSchema>,
+    ack: (res: AckResponse<Wall>) => void
+  ) => void;
+  "drawing:create": (
+    payload: z.infer<typeof DrawingCreatePayloadSchema>,
+    ack: (res: AckResponse<Drawing>) => void
+  ) => void;
+  "drawing:delete": (
+    payload: { id: string },
+    ack: (res: AckResponse<{ id: string }>) => void
+  ) => void;
+  "drawing:clear": (
+    payload: { sceneId: string; layer?: "drawings" | "templates" | "gm" },
+    ack: (res: AckResponse<{ sceneId: string }>) => void
+  ) => void;
+  "fog:stroke": (
+    payload: z.infer<typeof FogStrokeCreatePayloadSchema>,
+    ack: (res: AckResponse<FogStroke>) => void
+  ) => void;
+  "fog:reset": (
+    payload: { sceneId: string },
+    ack: (res: AckResponse<{ sceneId: string }>) => void
+  ) => void;
+  "history:undo": (
+    payload: { sceneId: string },
+    ack: (res: AckResponse<{ label: string }>) => void
+  ) => void;
   "chat:send": (
     payload: z.infer<typeof ChatSendPayloadSchema>,
     ack: (res: AckResponse<ChatMessage>) => void
@@ -323,6 +408,7 @@ export interface ServerToClientEvents {
     tokens: Token[];
     walls: Wall[];
     drawings: Drawing[];
+    fogStrokes: FogStroke[];
     encounter: Encounter | null;
   }) => void;
   "token:created": (token: Token) => void;
@@ -336,6 +422,9 @@ export interface ServerToClientEvents {
   "wall:deleted": (payload: { id: string }) => void;
   "drawing:created": (drawing: Drawing) => void;
   "drawing:deleted": (payload: { id: string }) => void;
+  "drawing:cleared": (payload: { sceneId: string; layer?: "drawings" | "templates" | "gm" }) => void;
+  "fog:stroked": (stroke: FogStroke) => void;
+  "fog:reset": (payload: { sceneId: string }) => void;
   "encounter:updated": (encounter: Encounter | null) => void;
   "chat:message": (message: ChatMessage) => void;
   "camera:pinged": (payload: { sceneId: string; x: number; y: number; color: string; name: string }) => void;

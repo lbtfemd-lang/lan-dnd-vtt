@@ -179,6 +179,17 @@ export function initDatabase(): { campaignId: string } {
       created_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS fog_strokes (
+      id TEXT PRIMARY KEY,
+      scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL DEFAULT 'reveal',
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      width REAL NOT NULL,
+      height REAL NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS fog_explored (
       scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -426,15 +437,41 @@ export function initDatabase(): { campaignId: string } {
         hpMax: t.hpMax,
         hpTemp: 0,
         conditionsJson: "[]",
-        visionRange: 0,
-        darkvisionRange: 0,
-        lightBrightRange: 0,
-        lightDimRange: 0,
+        visionRange: t.actorId === warriorActorId || t.name === "Маг" ? 60 : 0,
+        darkvisionRange: t.actorId === warriorActorId ? 0 : t.name === "Маг" ? 60 : 0,
+        lightBrightRange: t.actorId === warriorActorId ? 20 : 0,
+        lightDimRange: t.actorId === warriorActorId ? 40 : 0,
         lightColor: "#ffd28a",
         moveUsedCells: 0,
         barMode: t.barMode,
         controlledByUserIdsJson: "[]",
         createdAt: now,
+      })
+      .run();
+  }
+
+  // Seed a sample dividing wall with an interactive door between the party and enemies
+  const sampleWalls = [
+    { x1: 770, y1: 350, x2: 770, y2: 630, kind: "wall", doorState: null },
+    { x1: 770, y1: 630, x2: 770, y2: 700, kind: "door", doorState: "closed" },
+    { x1: 770, y1: 700, x2: 770, y2: 980, kind: "wall", doorState: null },
+    { x1: 770, y1: 350, x2: 1260, y2: 350, kind: "wall", doorState: null },
+    { x1: 770, y1: 980, x2: 1260, y2: 980, kind: "wall", doorState: null },
+  ];
+  for (const w of sampleWalls) {
+    db.insert(schema.walls)
+      .values({
+        id: nanoid(10),
+        sceneId,
+        x1: w.x1,
+        y1: w.y1,
+        x2: w.x2,
+        y2: w.y2,
+        kind: w.kind,
+        doorState: w.doorState,
+        blocksLight: true,
+        blocksSight: true,
+        blocksMovement: true,
       })
       .run();
   }

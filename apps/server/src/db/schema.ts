@@ -174,6 +174,19 @@ export const chatMessages = sqliteTable("chat_messages", {
   createdAt: integer("created_at").notNull(),
 });
 
+export const fogStrokes = sqliteTable("fog_strokes", {
+  id: text("id").primaryKey(),
+  sceneId: text("scene_id")
+    .notNull()
+    .references(() => scenes.id, { onDelete: "cascade" }),
+  mode: text("mode").notNull().default("reveal"),
+  x: real("x").notNull(),
+  y: real("y").notNull(),
+  width: real("width").notNull(),
+  height: real("height").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
 export const fogExplored = sqliteTable(
   "fog_explored",
   {

@@ -163,6 +163,18 @@ export const DrawingSchema = z.object({
 });
 export type Drawing = z.infer<typeof DrawingSchema>;
 
+export const FogStrokeSchema = z.object({
+  id: z.string(),
+  sceneId: z.string(),
+  mode: z.enum(["reveal", "hide"]),
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  createdAt: z.number(),
+});
+export type FogStroke = z.infer<typeof FogStrokeSchema>;
+
 export const EncounterEntrySchema = z.object({
   id: z.string(),
   tokenId: z.string().nullable(),

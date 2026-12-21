@@ -18,6 +18,9 @@ import {
   type Wall,
   type WallKind,
   type DoorState,
+  type Drawing,
+  type DrawingKind,
+  type FogStroke,
 } from "@vtt/shared";
 import type * as schema from "./db/schema.js";
 
@@ -25,6 +28,8 @@ type SceneRow = typeof schema.scenes.$inferSelect;
 type TokenRow = typeof schema.tokens.$inferSelect;
 type ActorRow = typeof schema.actors.$inferSelect;
 type WallRow = typeof schema.walls.$inferSelect;
+type DrawingRow = typeof schema.drawings.$inferSelect;
+type FogStrokeRow = typeof schema.fogStrokes.$inferSelect;
 type EncounterRow = typeof schema.encounters.$inferSelect;
 type ChatRow = typeof schema.chatMessages.$inferSelect;
 type UserRow = typeof schema.users.$inferSelect;
@@ -206,6 +211,43 @@ export function projectWallForRole(row: WallRow, role: string): Wall {
     blocksLight: row.blocksLight,
     blocksSight: row.blocksSight,
     blocksMovement: row.blocksMovement,
+  };
+}
+
+export function projectDrawingForRole(row: DrawingRow, role: string): Drawing | null {
+  if (role !== "dm" && (row.hidden || row.layer === "gm")) return null;
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(row.dataJson || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      data = parsed as Record<string, unknown>;
+    }
+  } catch {
+    data = {};
+  }
+  return {
+    id: row.id,
+    sceneId: row.sceneId,
+    authorUserId: row.authorUserId,
+    layer: row.layer as Drawing["layer"],
+    kind: row.kind as DrawingKind,
+    data,
+    color: row.color,
+    fillAlpha: row.fillAlpha,
+    hidden: row.hidden,
+  };
+}
+
+export function toFogStroke(row: FogStrokeRow): FogStroke {
+  return {
+    id: row.id,
+    sceneId: row.sceneId,
+    mode: row.mode as FogStroke["mode"],
+    x: row.x,
+    y: row.y,
+    width: row.width,
+    height: row.height,
+    createdAt: row.createdAt,
   };
 }
 

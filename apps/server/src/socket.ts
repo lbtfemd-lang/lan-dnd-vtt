@@ -12,8 +12,11 @@ import {
   CampaignSettingsSchema,
   ChatSendPayloadSchema,
   DiceRollPayloadSchema,
+  DoorTogglePayloadSchema,
+  DrawingCreatePayloadSchema,
   EncounterRollInitiativePayloadSchema,
   EncounterUpsertEntryPayloadSchema,
+  FogStrokeCreatePayloadSchema,
   SceneCreatePayloadSchema,
   SceneUpdatePayloadSchema,
   TokenCreatePayloadSchema,
@@ -21,10 +24,12 @@ import {
   TokenMovePayloadSchema,
   TokenPreviewMovePayloadSchema,
   TokenUpdatePayloadSchema,
+  WallUpsertPayloadSchema,
   actorInitiativeModifier,
   createDefaultActorStats,
   evaluateDiceRoll,
   measureDistanceCells,
+  segmentsIntersect,
   snapPointToGrid,
   type ChatMessage,
   type ClientToServerEvents,
@@ -41,12 +46,19 @@ import {
   canEditActor,
   projectActorForRole,
   projectChatMessageForRole,
+  projectDrawingForRole,
   projectEncounterForRole,
   projectTokenForRole,
   projectWallForRole,
+  toFogStroke,
   toScene,
   toUserPublic,
 } from "./projections.js";
+
+interface UndoCommand {
+  label: string;
+  undo: () => void;
+}
 
 interface SocketSession {
   userId: string;
@@ -89,6 +101,32 @@ function parseEntries(raw: string): EncounterEntry[] {
 
 export function registerSocketHandlers(io: TypedIO, campaignId: string) {
   const socketSessions = new Map<string, SocketSession>();
+  const undoStacks = new Map<string, UndoCommand[]>(); // key: `${sceneId}:${userId}`
+
+  const pushUndo = (sceneId: string, userId: string, cmd: UndoCommand) => {
+    const key = `${sceneId}:${userId}`;
+    const list = undoStacks.get(key) ?? [];
+    list.push(cmd);
+    if (list.length > 80) list.shift();
+    undoStacks.set(key, list);
+  };
+
+  const emitWallToScene = (row: typeof schema.walls.$inferSelect) => {
+    for (const [sockId, sess] of socketSessions.entries()) {
+      if (sess.sceneId !== row.sceneId) continue;
+      io.to(sockId).emit("wall:upserted", projectWallForRole(row, sess.role));
+    }
+  };
+
+  const emitDrawingToScene = (row: typeof schema.drawings.$inferSelect) => {
+    for (const [sockId, sess] of socketSessions.entries()) {
+      if (sess.sceneId !== row.sceneId) continue;
+      const projected = projectDrawingForRole(row, sess.role);
+      if (projected) {
+        io.to(sockId).emit("drawing:created", projected);
+      }
+    }
+  };
 
   const getOnlineUserIds = (): Set<string> => {
     const ids = new Set<string>();
@@ -137,6 +175,17 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
 
     const tokenRows = db.select().from(schema.tokens).where(eq(schema.tokens.sceneId, sceneId)).all();
     const wallRows = db.select().from(schema.walls).where(eq(schema.walls.sceneId, sceneId)).all();
+    const drawingRows = db
+      .select()
+      .from(schema.drawings)
+      .where(eq(schema.drawings.sceneId, sceneId))
+      .all();
+    const fogRows = db
+      .select()
+      .from(schema.fogStrokes)
+      .where(eq(schema.fogStrokes.sceneId, sceneId))
+      .orderBy(asc(schema.fogStrokes.createdAt))
+      .all();
     const encRow = db
       .select()
       .from(schema.encounters)
@@ -149,7 +198,10 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         .map((t) => projectTokenForRole(t, viewer))
         .filter((t): t is NonNullable<typeof t> => t !== null),
       walls: wallRows.map((w) => projectWallForRole(w, viewer.role)),
-      drawings: [],
+      drawings: drawingRows
+        .map((d) => projectDrawingForRole(d, viewer.role))
+        .filter((d): d is NonNullable<typeof d> => d !== null),
+      fogStrokes: fogRows.map(toFogStroke),
       encounter: projectEncounterForRole(encRow, viewer.role),
     };
   };
@@ -459,7 +511,8 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         tokens: bundle?.tokens ?? [],
         actors,
         walls: bundle?.walls ?? [],
-        drawings: [],
+        drawings: bundle?.drawings ?? [],
+        fogStrokes: bundle?.fogStrokes ?? [],
         encounter: bundle?.encounter ?? null,
         messages,
       };
@@ -680,11 +733,54 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         }
       }
 
+      // Block players from moving tokens straight through closed walls/doors
+      if (sess.role !== "dm") {
+        const sceneWalls = db
+          .select()
+          .from(schema.walls)
+          .where(eq(schema.walls.sceneId, row.sceneId))
+          .all();
+        const blocked = sceneWalls.some((w) => {
+          if (!w.blocksMovement) return false;
+          if ((w.kind === "door" || w.kind === "secret_door") && w.doorState === "open") {
+            return false;
+          }
+          return segmentsIntersect(
+            { x: row.x, y: row.y },
+            { x: nextX, y: nextY },
+            { x: w.x1, y: w.y1 },
+            { x: w.x2, y: w.y2 }
+          );
+        });
+        if (blocked) {
+          return ack({ ok: false, error: "Путь перекрыт стеной или закрытой дверью" });
+        }
+      }
+
+      const prevX = row.x;
+      const prevY = row.y;
+      const prevMoveUsed = row.moveUsedCells;
+
       db.update(schema.tokens)
         .set({ x: nextX, y: nextY, moveUsedCells: nextMoveUsed })
         .where(eq(schema.tokens.id, row.id))
         .run();
       const updated = db.select().from(schema.tokens).where(eq(schema.tokens.id, row.id)).get()!;
+      pushUndo(row.sceneId, sess.userId, {
+        label: `Перемещение ${row.name}`,
+        undo: () => {
+          const exists = db.select().from(schema.tokens).where(eq(schema.tokens.id, row.id)).get();
+          if (!exists) return;
+          db.update(schema.tokens)
+            .set({ x: prevX, y: prevY, moveUsedCells: prevMoveUsed })
+            .where(eq(schema.tokens.id, row.id))
+            .run();
+          emitTokenToScene(
+            "token:updated",
+            db.select().from(schema.tokens).where(eq(schema.tokens.id, row.id)).get()!
+          );
+        },
+      });
       emitTokenToScene("token:updated", updated);
 
       const projected = projectTokenForRole(updated, { id: sess.userId, role: sess.role })!;
@@ -752,8 +848,270 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       const row = db.select().from(schema.tokens).where(eq(schema.tokens.id, payload.id)).get();
       if (!row) return ack({ ok: false, error: "Токен не найден" });
       db.delete(schema.tokens).where(eq(schema.tokens.id, row.id)).run();
+      pushUndo(row.sceneId, sess.userId, {
+        label: `Удаление ${row.name}`,
+        undo: () => {
+          db.insert(schema.tokens).values(row).run();
+          emitTokenToScene("token:created", row);
+        },
+      });
       io.to(`scene:${row.sceneId}`).emit("token:deleted", { id: row.id });
       return ack({ ok: true, data: { id: row.id } });
+    });
+
+    // === Walls, Doors, Drawings/Templates, Fog & Undo ===
+
+    socket.on("wall:upsert", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может редактировать стены и двери" });
+      }
+      const parsed = WallUpsertPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные стены" });
+      const d = parsed.data;
+      const id = d.id ?? nanoid(10);
+      const prev = db.select().from(schema.walls).where(eq(schema.walls.id, id)).get();
+      const doorState =
+        d.kind === "door" || d.kind === "secret_door" ? (d.doorState ?? "closed") : null;
+
+      if (prev) {
+        db.update(schema.walls)
+          .set({
+            x1: d.x1,
+            y1: d.y1,
+            x2: d.x2,
+            y2: d.y2,
+            kind: d.kind,
+            doorState,
+            blocksLight: d.blocksLight,
+            blocksSight: d.blocksSight,
+            blocksMovement: d.blocksMovement,
+          })
+          .where(eq(schema.walls.id, id))
+          .run();
+      } else {
+        db.insert(schema.walls)
+          .values({
+            id,
+            sceneId: d.sceneId,
+            x1: d.x1,
+            y1: d.y1,
+            x2: d.x2,
+            y2: d.y2,
+            kind: d.kind,
+            doorState,
+            blocksLight: d.blocksLight,
+            blocksSight: d.blocksSight,
+            blocksMovement: d.blocksMovement,
+          })
+          .run();
+        pushUndo(d.sceneId, sess.userId, {
+          label: d.kind === "door" ? "Создание двери" : "Создание стены",
+          undo: () => {
+            db.delete(schema.walls).where(eq(schema.walls.id, id)).run();
+            io.to(`scene:${d.sceneId}`).emit("wall:deleted", { id });
+          },
+        });
+      }
+
+      const saved = db.select().from(schema.walls).where(eq(schema.walls.id, id)).get()!;
+      emitWallToScene(saved);
+      return ack({ ok: true, data: projectWallForRole(saved, sess.role) });
+    });
+
+    socket.on("wall:delete", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может удалять стены" });
+      }
+      const prev = db.select().from(schema.walls).where(eq(schema.walls.id, payload.id)).get();
+      if (!prev) return ack({ ok: false, error: "Стена не найдена" });
+      db.delete(schema.walls).where(eq(schema.walls.id, prev.id)).run();
+      pushUndo(prev.sceneId, sess.userId, {
+        label: "Удаление стены",
+        undo: () => {
+          db.insert(schema.walls).values(prev).run();
+          emitWallToScene(prev);
+        },
+      });
+      io.to(`scene:${prev.sceneId}`).emit("wall:deleted", { id: prev.id });
+      return ack({ ok: true, data: { id: prev.id } });
+    });
+
+    socket.on("door:toggle", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const parsed = DoorTogglePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные двери" });
+      const wall = db
+        .select()
+        .from(schema.walls)
+        .where(eq(schema.walls.id, parsed.data.id))
+        .get();
+      if (!wall || (wall.kind !== "door" && wall.kind !== "secret_door")) {
+        return ack({ ok: false, error: "Дверь не найдена" });
+      }
+
+      if (sess.role !== "dm") {
+        const settings = getCampaignSettings();
+        if (!settings.playersCanOpenUnlockedDoors) {
+          return ack({ ok: false, error: "ДМ отключил открытие дверей игроками" });
+        }
+        if (wall.doorState === "locked") {
+          return ack({ ok: false, error: "Дверь заперта!" });
+        }
+      }
+
+      const nextState =
+        parsed.data.state ?? (wall.doorState === "open" ? "closed" : "open");
+      if (sess.role !== "dm" && nextState === "locked") {
+        return ack({ ok: false, error: "Только ДМ может запирать двери" });
+      }
+
+      db.update(schema.walls)
+        .set({ doorState: nextState })
+        .where(eq(schema.walls.id, wall.id))
+        .run();
+      const updated = db.select().from(schema.walls).where(eq(schema.walls.id, wall.id)).get()!;
+      emitWallToScene(updated);
+      return ack({ ok: true, data: projectWallForRole(updated, sess.role) });
+    });
+
+    socket.on("drawing:create", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const parsed = DrawingCreatePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректный шаблон/рисунок" });
+      const d = parsed.data;
+      if (d.layer === "gm" && sess.role !== "dm") {
+        return ack({ ok: false, error: "Нет прав на слой ДМа" });
+      }
+      const id = nanoid(10);
+      db.insert(schema.drawings)
+        .values({
+          id,
+          sceneId: d.sceneId,
+          authorUserId: sess.userId,
+          layer: d.layer,
+          kind: d.kind,
+          dataJson: JSON.stringify(d.data),
+          color: d.color,
+          fillAlpha: d.fillAlpha,
+          hidden: d.hidden && sess.role === "dm",
+          createdAt: Date.now(),
+        })
+        .run();
+      const saved = db.select().from(schema.drawings).where(eq(schema.drawings.id, id)).get()!;
+      pushUndo(d.sceneId, sess.userId, {
+        label: "Удаление шаблона/рисунка",
+        undo: () => {
+          db.delete(schema.drawings).where(eq(schema.drawings.id, id)).run();
+          io.to(`scene:${d.sceneId}`).emit("drawing:deleted", { id });
+        },
+      });
+      emitDrawingToScene(saved);
+      return ack({ ok: true, data: projectDrawingForRole(saved, sess.role)! });
+    });
+
+    socket.on("drawing:delete", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const prev = db
+        .select()
+        .from(schema.drawings)
+        .where(eq(schema.drawings.id, payload.id))
+        .get();
+      if (!prev) return ack({ ok: false, error: "Элемент не найден" });
+      if (sess.role !== "dm" && prev.authorUserId !== sess.userId) {
+        return ack({ ok: false, error: "Нет прав удалить чужой рисунок" });
+      }
+      db.delete(schema.drawings).where(eq(schema.drawings.id, prev.id)).run();
+      io.to(`scene:${prev.sceneId}`).emit("drawing:deleted", { id: prev.id });
+      return ack({ ok: true, data: { id: prev.id } });
+    });
+
+    socket.on("drawing:clear", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может очищать рисунки" });
+      }
+      const rows = db
+        .select()
+        .from(schema.drawings)
+        .where(eq(schema.drawings.sceneId, payload.sceneId))
+        .all();
+      for (const r of rows) {
+        if (!payload.layer || r.layer === payload.layer) {
+          db.delete(schema.drawings).where(eq(schema.drawings.id, r.id)).run();
+        }
+      }
+      io.to(`scene:${payload.sceneId}`).emit("drawing:cleared", payload);
+      return ack({ ok: true, data: { sceneId: payload.sceneId } });
+    });
+
+    socket.on("fog:stroke", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может менять туман войны" });
+      }
+      const parsed = FogStrokeCreatePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректная область тумана" });
+      const d = parsed.data;
+      const id = nanoid(10);
+      const row = {
+        id,
+        sceneId: d.sceneId,
+        mode: d.mode,
+        x: d.x,
+        y: d.y,
+        width: d.width,
+        height: d.height,
+        createdAt: Date.now(),
+      };
+      db.insert(schema.fogStrokes).values(row).run();
+      pushUndo(d.sceneId, sess.userId, {
+        label: d.mode === "reveal" ? "Открытие тумана" : "Скрытие тумана",
+        undo: () => {
+          db.delete(schema.fogStrokes).where(eq(schema.fogStrokes.id, id)).run();
+          // Re-sync fog via scene switch payload subset or full reload event
+          io.to(`scene:${d.sceneId}`).emit("fog:reset", { sceneId: d.sceneId });
+          const remaining = db
+            .select()
+            .from(schema.fogStrokes)
+            .where(eq(schema.fogStrokes.sceneId, d.sceneId))
+            .orderBy(asc(schema.fogStrokes.createdAt))
+            .all();
+          for (const st of remaining) {
+            io.to(`scene:${d.sceneId}`).emit("fog:stroked", toFogStroke(st));
+          }
+        },
+      });
+      const stroke = toFogStroke(row);
+      io.to(`scene:${d.sceneId}`).emit("fog:stroked", stroke);
+      return ack({ ok: true, data: stroke });
+    });
+
+    socket.on("fog:reset", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может сбрасывать туман войны" });
+      }
+      db.delete(schema.fogStrokes).where(eq(schema.fogStrokes.sceneId, payload.sceneId)).run();
+      io.to(`scene:${payload.sceneId}`).emit("fog:reset", { sceneId: payload.sceneId });
+      return ack({ ok: true, data: { sceneId: payload.sceneId } });
+    });
+
+    socket.on("history:undo", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const key = `${payload.sceneId}:${sess.userId}`;
+      const list = undoStacks.get(key);
+      const cmd = list?.pop();
+      if (!cmd) {
+        return ack({ ok: false, error: "Нечего отменять" });
+      }
+      cmd.undo();
+      return ack({ ok: true, data: { label: cmd.label } });
     });
 
     // === Actors (Character Sheets & Monster Templates) ===
