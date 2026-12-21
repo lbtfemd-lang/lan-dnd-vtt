@@ -197,6 +197,55 @@ export const AudioAmbientStateSchema = z.object({
 });
 export type AudioAmbientState = z.infer<typeof AudioAmbientStateSchema>;
 
+export const JournalKindSchema = z.enum(["note", "handout", "pin", "loot"]);
+export type JournalKind = z.infer<typeof JournalKindSchema>;
+
+export const LootItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  quantity: z.number().int().min(1),
+  weight: z.number().min(0).default(0),
+  notes: z.string().default(""),
+});
+
+export const CoinsSchema = z.object({
+  cp: z.number().int().min(0).default(0),
+  sp: z.number().int().min(0).default(0),
+  ep: z.number().int().min(0).default(0),
+  gp: z.number().int().min(0).default(0),
+  pp: z.number().int().min(0).default(0),
+});
+
+export const JournalEntrySchema = z.object({
+  id: z.string(),
+  campaignId: z.string(),
+  kind: JournalKindSchema,
+  title: z.string(),
+  content: z.string(),
+  imageAssetId: z.string().nullable(),
+  imageUrl: z.string().nullable(),
+  sceneId: z.string().nullable(),
+  x: z.number().nullable(),
+  y: z.number().nullable(),
+  sharedWithPlayers: z.boolean(),
+  items: z.array(LootItemSchema).default([]),
+  coins: CoinsSchema.default({ cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }),
+  updatedAt: z.number(),
+});
+export type JournalEntry = z.infer<typeof JournalEntrySchema>;
+
+export const CompendiumKindSchema = z.enum(["monster", "spell", "item"]);
+export type CompendiumKind = z.infer<typeof CompendiumKindSchema>;
+
+export const CompendiumEntrySchema = z.object({
+  id: z.string(),
+  kind: CompendiumKindSchema,
+  name: z.string(),
+  subtitle: z.string(),
+  data: z.record(z.unknown()),
+});
+export type CompendiumEntry = z.infer<typeof CompendiumEntrySchema>;
+
 export const EncounterEntrySchema = z.object({
   id: z.string(),
   tokenId: z.string().nullable(),

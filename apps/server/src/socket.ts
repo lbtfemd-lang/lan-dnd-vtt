@@ -38,7 +38,9 @@ import {
   snapPointToGrid,
   type ChatMessage,
   type ClientToServerEvents,
+  type CompendiumEntry,
   type EncounterEntry,
+  type JournalEntry,
   type ServerToClientEvents,
   type SessionSnapshot,
   type UserPublic,
@@ -114,6 +116,67 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
     title: null as string | null,
     volume: 0.4,
     playing: false,
+  };
+
+  const getCompendiumList = (): CompendiumEntry[] =>
+    db
+      .select()
+      .from(schema.compendiumEntries)
+      .where(eq(schema.compendiumEntries.campaignId, campaignId))
+      .orderBy(asc(schema.compendiumEntries.name))
+      .all()
+      .map((r) => ({
+        id: r.id,
+        kind: r.kind as CompendiumEntry["kind"],
+        name: r.name,
+        subtitle: r.subtitle,
+        data: (() => {
+          try {
+            return JSON.parse(r.dataJson || "{}") as Record<string, unknown>;
+          } catch {
+            return {};
+          }
+        })(),
+      }));
+
+  const toJournalEntry = (r: typeof schema.journalEntries.$inferSelect): JournalEntry => ({
+    id: r.id,
+    campaignId: r.campaignId,
+    kind: r.kind as JournalEntry["kind"],
+    title: r.title,
+    content: r.content,
+    imageAssetId: r.imageAssetId,
+    imageUrl: toAssetUrl(r.imageAssetId),
+    sceneId: r.sceneId,
+    x: r.x,
+    y: r.y,
+    sharedWithPlayers: r.sharedWithPlayers,
+    items: (() => {
+      try {
+        return JSON.parse(r.itemsJson || "[]") as JournalEntry["items"];
+      } catch {
+        return [];
+      }
+    })(),
+    coins: (() => {
+      try {
+        return JSON.parse(r.coinsJson || '{"cp":0,"sp":0,"ep":0,"gp":0,"pp":0}') as JournalEntry["coins"];
+      } catch {
+        return { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 };
+      }
+    })(),
+    updatedAt: r.updatedAt,
+  });
+
+  const emitJournalToCampaign = (row: typeof schema.journalEntries.$inferSelect) => {
+    const entry = toJournalEntry(row);
+    for (const [sockId, s] of socketSessions.entries()) {
+      if (s.role === "dm" || entry.sharedWithPlayers) {
+        io.to(sockId).emit("journal:upserted", entry);
+      } else {
+        io.to(sockId).emit("journal:deleted", { id: entry.id });
+      }
+    }
   };
 
   const getSfxList = () =>
@@ -547,6 +610,15 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         messages,
         audioSfx: getSfxList(),
         ambient: ambientState,
+        journal: db
+          .select()
+          .from(schema.journalEntries)
+          .where(eq(schema.journalEntries.campaignId, campaignId))
+          .orderBy(desc(schema.journalEntries.updatedAt))
+          .all()
+          .filter((r) => userRow.role === "dm" || r.sharedWithPlayers)
+          .map(toJournalEntry),
+        compendium: getCompendiumList(),
       };
 
       broadcastUsers();
@@ -1210,6 +1282,234 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         name: item.name,
         volume: item.volume,
       });
+    });
+
+    // === Journal, Handouts, Loot & SRD Compendium ===
+
+    socket.on("journal:upsert", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ редактирует журнал и сундуки" });
+      }
+      const id = payload.id ?? nanoid(10);
+      const existing = db.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, id)).get();
+      const now = Date.now();
+      const values = {
+        kind: payload.kind,
+        title: payload.title.trim() || "Заметка",
+        content: payload.content,
+        imageAssetId: payload.imageAssetId ?? existing?.imageAssetId ?? null,
+        sceneId: payload.sceneId ?? existing?.sceneId ?? null,
+        x: payload.x ?? existing?.x ?? null,
+        y: payload.y ?? existing?.y ?? null,
+        sharedWithPlayers: payload.sharedWithPlayers ?? existing?.sharedWithPlayers ?? false,
+        itemsJson: JSON.stringify(payload.items ?? (existing ? JSON.parse(existing.itemsJson) : [])),
+        coinsJson: JSON.stringify(payload.coins ?? (existing ? JSON.parse(existing.coinsJson) : { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 })),
+        updatedAt: now,
+      };
+
+      if (existing) {
+        db.update(schema.journalEntries).set(values).where(eq(schema.journalEntries.id, id)).run();
+      } else {
+        db.insert(schema.journalEntries).values({ id, campaignId, ...values }).run();
+      }
+      const saved = db.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, id)).get()!;
+      emitJournalToCampaign(saved);
+      return ack({ ok: true, data: toJournalEntry(saved) });
+    });
+
+    socket.on("journal:delete", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ удаляет записи журнала" });
+      }
+      db.delete(schema.journalEntries).where(eq(schema.journalEntries.id, payload.id)).run();
+      io.to(`campaign:${campaignId}`).emit("journal:deleted", { id: payload.id });
+      return ack({ ok: true, data: { id: payload.id } });
+    });
+
+    socket.on("journal:showHandout", (payload) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") return;
+      const row = db.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, payload.id)).get();
+      if (!row) return;
+      if (!row.sharedWithPlayers) {
+        db.update(schema.journalEntries)
+          .set({ sharedWithPlayers: true, updatedAt: Date.now() })
+          .where(eq(schema.journalEntries.id, row.id))
+          .run();
+      }
+      const updated = db.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, row.id)).get()!;
+      emitJournalToCampaign(updated);
+      io.to(`campaign:${campaignId}`).emit("journal:handoutShown", toJournalEntry(updated));
+    });
+
+    socket.on("journal:takeLoot", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const jRow = db.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, payload.journalId)).get();
+      if (!jRow || (sess.role !== "dm" && !jRow.sharedWithPlayers)) {
+        return ack({ ok: false, error: "Контейнер недоступен" });
+      }
+      const aRow = db.select().from(schema.actors).where(eq(schema.actors.id, payload.targetActorId)).get();
+      if (!aRow || !canEditActor(aRow, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав на выбранный лист" });
+      }
+      const entry = toJournalEntry(jRow);
+      const stats = ActorStatsSchema.parse(JSON.parse(aRow.statsJson || "{}"));
+
+      if (payload.takeCoins) {
+        stats.coins = {
+          cp: stats.coins.cp + entry.coins.cp,
+          sp: stats.coins.sp + entry.coins.sp,
+          ep: stats.coins.ep + entry.coins.ep,
+          gp: stats.coins.gp + entry.coins.gp,
+          pp: stats.coins.pp + entry.coins.pp,
+        };
+        entry.coins = { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 };
+      } else if (payload.itemId) {
+        const idx = entry.items.findIndex((i) => i.id === payload.itemId);
+        if (idx === -1) return ack({ ok: false, error: "Предмет уже забрали" });
+        const [item] = entry.items.splice(idx, 1);
+        stats.inventory = [...stats.inventory, item!];
+      }
+
+      db.update(schema.journalEntries)
+        .set({
+          itemsJson: JSON.stringify(entry.items),
+          coinsJson: JSON.stringify(entry.coins),
+          updatedAt: Date.now(),
+        })
+        .where(eq(schema.journalEntries.id, jRow.id))
+        .run();
+      db.update(schema.actors)
+        .set({ statsJson: JSON.stringify(stats), updatedAt: Date.now() })
+        .where(eq(schema.actors.id, aRow.id))
+        .run();
+
+      emitJournalToCampaign(db.select().from(schema.journalEntries).where(eq(schema.journalEntries.id, jRow.id)).get()!);
+      emitActorToCampaign("actor:updated", db.select().from(schema.actors).where(eq(schema.actors.id, aRow.id)).get()!);
+      return ack({ ok: true, data: { ok: true } });
+    });
+
+    socket.on("actor:transferItem", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const fromRow = db.select().from(schema.actors).where(eq(schema.actors.id, payload.fromActorId)).get();
+      const toRow = db.select().from(schema.actors).where(eq(schema.actors.id, payload.toActorId)).get();
+      if (!fromRow || !toRow) return ack({ ok: false, error: "Лист не найден" });
+      if (!canEditActor(fromRow, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав передавать из этого листа" });
+      }
+      const fromStats = ActorStatsSchema.parse(JSON.parse(fromRow.statsJson || "{}"));
+      const toStats = ActorStatsSchema.parse(JSON.parse(toRow.statsJson || "{}"));
+      const idx = fromStats.inventory.findIndex((i) => i.id === payload.itemId);
+      if (idx === -1) return ack({ ok: false, error: "Предмет не найден" });
+      const [item] = fromStats.inventory.splice(idx, 1);
+      toStats.inventory = [...toStats.inventory, item!];
+
+      db.update(schema.actors).set({ statsJson: JSON.stringify(fromStats), updatedAt: Date.now() }).where(eq(schema.actors.id, fromRow.id)).run();
+      db.update(schema.actors).set({ statsJson: JSON.stringify(toStats), updatedAt: Date.now() }).where(eq(schema.actors.id, toRow.id)).run();
+      emitActorToCampaign("actor:updated", db.select().from(schema.actors).where(eq(schema.actors.id, fromRow.id)).get()!);
+      emitActorToCampaign("actor:updated", db.select().from(schema.actors).where(eq(schema.actors.id, toRow.id)).get()!);
+      return ack({ ok: true, data: { ok: true } });
+    });
+
+    socket.on("compendium:import", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ импортирует справочники" });
+      }
+      let imported = 0;
+      for (const e of payload.entries.slice(0, 500)) {
+        db.insert(schema.compendiumEntries)
+          .values({
+            id: nanoid(10),
+            campaignId,
+            kind: e.kind,
+            name: e.name,
+            subtitle: e.subtitle ?? "",
+            dataJson: JSON.stringify(e.data ?? {}),
+          })
+          .run();
+        imported++;
+      }
+      io.to(`campaign:${campaignId}`).emit("compendium:updated", getCompendiumList());
+      return ack({ ok: true, data: { imported } });
+    });
+
+    socket.on("compendium:addToCampaign", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const entry = db
+        .select()
+        .from(schema.compendiumEntries)
+        .where(eq(schema.compendiumEntries.id, payload.entryId))
+        .get();
+      if (!entry) return ack({ ok: false, error: "Запись SRD не найдена" });
+      const data = JSON.parse(entry.dataJson || "{}") as Record<string, unknown>;
+
+      if (entry.kind === "monster") {
+        if (sess.role !== "dm") return ack({ ok: false, error: "Только ДМ добавляет монстров" });
+        const stats = ActorStatsSchema.parse({
+          subtitle: entry.subtitle,
+          ac: Number(data.ac ?? 10),
+          speed: Number(data.speed ?? 30),
+          hp: { current: Number(data.hp ?? 10), max: Number(data.hp ?? 10), temp: 0 },
+          abilities: data.abilities ?? {},
+          damageResistances: Array.isArray(data.damageResistances) ? data.damageResistances : [],
+          damageImmunities: Array.isArray(data.damageImmunities) ? data.damageImmunities : [],
+          damageVulnerabilities: Array.isArray(data.damageVulnerabilities) ? data.damageVulnerabilities : [],
+          actions: Array.isArray(data.actions) ? data.actions : [],
+        });
+        const id = nanoid(10);
+        const now = Date.now();
+        db.insert(schema.actors)
+          .values({
+            id,
+            campaignId,
+            kind: "monster",
+            isTemplate: true,
+            name: entry.name,
+            visibility: "hidden",
+            statsJson: JSON.stringify(stats),
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+        emitActorToCampaign("actor:created", db.select().from(schema.actors).where(eq(schema.actors.id, id)).get()!);
+        return ack({ ok: true, data: { message: `Шаблон «${entry.name}» добавлен в Листы` } });
+      }
+
+      if (!payload.targetActorId) {
+        return ack({ ok: false, error: "Сначала выберите целевой лист персонажа" });
+      }
+      const actorRow = db.select().from(schema.actors).where(eq(schema.actors.id, payload.targetActorId)).get();
+      if (!actorRow || !canEditActor(actorRow, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав на выбранный лист" });
+      }
+      const stats = ActorStatsSchema.parse(JSON.parse(actorRow.statsJson || "{}"));
+      if (entry.kind === "spell") {
+        const line = typeof data.text === "string" ? data.text : `${entry.name} (${entry.subtitle})`;
+        stats.spellsText = stats.spellsText ? `${stats.spellsText}\n${line}` : line;
+      } else {
+        stats.inventory = [
+          ...stats.inventory,
+          {
+            id: nanoid(8),
+            name: entry.name,
+            quantity: 1,
+            weight: Number(data.weight ?? 0),
+            notes: typeof data.notes === "string" ? data.notes : entry.subtitle,
+          },
+        ];
+      }
+      db.update(schema.actors)
+        .set({ statsJson: JSON.stringify(stats), updatedAt: Date.now() })
+        .where(eq(schema.actors.id, actorRow.id))
+        .run();
+      emitActorToCampaign("actor:updated", db.select().from(schema.actors).where(eq(schema.actors.id, actorRow.id)).get()!);
+      return ack({ ok: true, data: { message: `«${entry.name}» добавлено в лист ${actorRow.name}` } });
     });
 
     // === Actors (Character Sheets & Monster Templates) ===

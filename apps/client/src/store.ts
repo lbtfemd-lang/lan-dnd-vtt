@@ -14,12 +14,15 @@ import type {
   ChatMessage,
   ChatVisibility,
   ClientToServerEvents,
+  CompendiumEntry,
   DoorState,
   Drawing,
   DrawingKind,
   Encounter,
   EncounterEntry,
   FogStroke,
+  JournalEntry,
+  JournalKind,
   Scene,
   ServerToClientEvents,
   SessionSnapshot,
@@ -42,7 +45,7 @@ export type ToolMode =
   | "fogReveal"
   | "fogHide"
   | "calibrate";
-export type RightTab = "chat" | "combat" | "actors" | "audio";
+export type RightTab = "chat" | "combat" | "actors" | "world" | "audio";
 export type TemplateKind = "circle" | "cone" | "cube" | "line";
 
 export interface PingEffect {
@@ -83,6 +86,9 @@ interface VttState {
   messages: ChatMessage[];
   audioSfx: AudioSfx[];
   ambient: AudioAmbientState;
+  journal: JournalEntry[];
+  compendium: CompendiumEntry[];
+  shownHandout: JournalEntry | null;
   localVolume: number;
   pings: PingEffect[];
   pullRequest: PullRequest | null;
@@ -201,6 +207,22 @@ interface VttState {
   deleteSfx: (id: string) => Promise<void>;
   playSfx: (id: string) => void;
 
+  setShownHandout: (entry: JournalEntry | null) => void;
+  upsertJournal: (payload: {
+    id?: string;
+    kind: JournalKind;
+    title: string;
+    content: string;
+    sharedWithPlayers?: boolean;
+    items?: JournalEntry["items"];
+    coins?: JournalEntry["coins"];
+  }) => Promise<void>;
+  deleteJournal: (id: string) => Promise<void>;
+  showHandout: (id: string) => void;
+  takeLoot: (journalId: string, targetActorId: string, itemId?: string, takeCoins?: boolean) => Promise<void>;
+  importCompendium: (entries: CompendiumEntry[]) => Promise<void>;
+  addCompendiumToCampaign: (entryId: string, targetActorId?: string) => Promise<void>;
+
   pingCamera: (x: number, y: number) => void;
   pullCamera: (x: number, y: number) => void;
   uploadAsset: (file: File, kind: AssetKind) => Promise<AssetPublic | null>;
@@ -226,6 +248,8 @@ function applySnapshot(set: (partial: Partial<VttState>) => void, snap: SessionS
     messages: snap.messages,
     audioSfx: snap.audioSfx,
     ambient: snap.ambient,
+    journal: snap.journal,
+    compendium: snap.compendium,
     previewPositions: {},
     selectedTokenId: null,
     joining: false,
@@ -254,6 +278,9 @@ export const useVttStore = create<VttState>((set, get) => ({
   messages: [],
   audioSfx: [],
   ambient: { assetId: null, url: null, title: null, volume: 0.4, playing: false },
+  journal: [],
+  compendium: [],
+  shownHandout: null,
   localVolume: 0.8,
   pings: [],
   pullRequest: null,
@@ -459,6 +486,27 @@ export const useVttStore = create<VttState>((set, get) => ({
       socket.on("audio:sfxPlayed", ({ url, volume }) => {
         audioEngine.playSfx(url, volume);
       });
+
+      socket.on("journal:upserted", (entry) => {
+        set((state) => {
+          const exists = state.journal.some((j) => j.id === entry.id);
+          return {
+            journal: exists
+              ? state.journal.map((j) => (j.id === entry.id ? entry : j))
+              : [entry, ...state.journal],
+          };
+        });
+      });
+
+      socket.on("journal:deleted", ({ id }) => {
+        set((state) => ({ journal: state.journal.filter((j) => j.id !== id) }));
+      });
+
+      socket.on("journal:handoutShown", (entry) => {
+        set({ shownHandout: entry });
+      });
+
+      socket.on("compendium:updated", (compendium) => set({ compendium }));
 
       socket.on("toast:error", (msg) => get().showToast("error", msg));
       socket.on("toast:info", (msg) => get().showToast("info", msg));
@@ -903,6 +951,45 @@ export const useVttStore = create<VttState>((set, get) => ({
 
   playSfx: (id) => {
     get().socket?.emit("audio:sfxPlay", { id });
+  },
+
+  setShownHandout: (shownHandout) => set({ shownHandout }),
+
+  upsertJournal: async (payload) => {
+    get().socket?.emit("journal:upsert", payload, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  deleteJournal: async (id) => {
+    get().socket?.emit("journal:delete", { id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  showHandout: (id) => {
+    get().socket?.emit("journal:showHandout", { id });
+  },
+
+  takeLoot: async (journalId, targetActorId, itemId, takeCoins) => {
+    get().socket?.emit("journal:takeLoot", { journalId, targetActorId, itemId, takeCoins }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+      else get().showToast("info", "Добавлено в инвентарь");
+    });
+  },
+
+  importCompendium: async (entries) => {
+    get().socket?.emit("compendium:import", { entries }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+      else get().showToast("info", `Импортировано записей: ${res.data.imported}`);
+    });
+  },
+
+  addCompendiumToCampaign: async (entryId, targetActorId) => {
+    get().socket?.emit("compendium:addToCampaign", { entryId, targetActorId }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+      else get().showToast("info", res.data.message);
+    });
   },
 
   pingCamera: (x, y) => {

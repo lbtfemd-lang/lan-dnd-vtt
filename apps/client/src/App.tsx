@@ -5,6 +5,7 @@ import { VttCanvas } from "./components/VttCanvas";
 import { RightPanel } from "./components/RightPanel";
 import { TokenInspector } from "./components/TokenInspector";
 import { CharacterSheetModal } from "./components/CharacterSheetModal";
+import { HandoutModal } from "./components/HandoutModal";
 
 export function App() {
   const me = useVttStore((s) => s.me);
@@ -36,6 +37,7 @@ export function App() {
       </main>
       <RightPanel />
       <CharacterSheetModal />
+      <HandoutModal />
     </div>
   );
 }

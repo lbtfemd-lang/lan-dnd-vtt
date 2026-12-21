@@ -11,6 +11,8 @@ import {
   CampaignPublicSchema,
   ChatMessageSchema,
   ChatVisibilitySchema,
+  CoinsSchema,
+  CompendiumEntrySchema,
   DoorStateSchema,
   DrawingKindSchema,
   DrawingSchema,
@@ -18,6 +20,8 @@ import {
   EncounterSchema,
   FogStrokeSchema,
   GridUnitSchema,
+  JournalKindSchema,
+  LootItemSchema,
   SceneSchema,
   TokenLayerSchema,
   TokenSchema,
@@ -29,10 +33,12 @@ import {
   type AudioSfx,
   type CampaignPublic,
   type ChatMessage,
+  type CompendiumEntry,
   type Drawing,
   type Encounter,
   type EncounterEntry,
   type FogStroke,
+  type JournalEntry,
   type Scene,
   type Token,
   type UserPublic,
@@ -269,6 +275,8 @@ export type SessionSnapshot = {
   messages: ChatMessage[];
   audioSfx: AudioSfx[];
   ambient: AudioAmbientState;
+  journal: JournalEntry[];
+  compendium: CompendiumEntry[];
 };
 
 export interface ClientToServerEvents {
@@ -429,6 +437,43 @@ export interface ClientToServerEvents {
     ack: (res: AckResponse<{ id: string }>) => void
   ) => void;
   "audio:sfxPlay": (payload: { id: string }) => void;
+  "journal:upsert": (
+    payload: {
+      id?: string;
+      kind: z.infer<typeof JournalKindSchema>;
+      title: string;
+      content: string;
+      imageAssetId?: string | null;
+      sceneId?: string | null;
+      x?: number | null;
+      y?: number | null;
+      sharedWithPlayers?: boolean;
+      items?: z.infer<typeof LootItemSchema>[];
+      coins?: z.infer<typeof CoinsSchema>;
+    },
+    ack: (res: AckResponse<JournalEntry>) => void
+  ) => void;
+  "journal:delete": (
+    payload: { id: string },
+    ack: (res: AckResponse<{ id: string }>) => void
+  ) => void;
+  "journal:showHandout": (payload: { id: string }) => void;
+  "journal:takeLoot": (
+    payload: { journalId: string; itemId?: string; targetActorId: string; takeCoins?: boolean },
+    ack: (res: AckResponse<{ ok: true }>) => void
+  ) => void;
+  "actor:transferItem": (
+    payload: { fromActorId: string; toActorId: string; itemId: string },
+    ack: (res: AckResponse<{ ok: true }>) => void
+  ) => void;
+  "compendium:import": (
+    payload: { entries: CompendiumEntry[] },
+    ack: (res: AckResponse<{ imported: number }>) => void
+  ) => void;
+  "compendium:addToCampaign": (
+    payload: { entryId: string; targetActorId?: string },
+    ack: (res: AckResponse<{ message: string }>) => void
+  ) => void;
   "chat:send": (
     payload: z.infer<typeof ChatSendPayloadSchema>,
     ack: (res: AckResponse<ChatMessage>) => void
@@ -474,6 +519,10 @@ export interface ServerToClientEvents {
   "audio:ambientChanged": (state: AudioAmbientState) => void;
   "audio:sfxUpdated": (items: AudioSfx[]) => void;
   "audio:sfxPlayed": (payload: { url: string; name: string; volume: number }) => void;
+  "journal:upserted": (entry: JournalEntry) => void;
+  "journal:deleted": (payload: { id: string }) => void;
+  "journal:handoutShown": (entry: JournalEntry) => void;
+  "compendium:updated": (entries: CompendiumEntry[]) => void;
   "toast:error": (message: string) => void;
   "toast:info": (message: string) => void;
 }

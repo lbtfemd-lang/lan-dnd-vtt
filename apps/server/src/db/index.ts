@@ -192,6 +192,31 @@ export function initDatabase(): { campaignId: string } {
       created_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS journal_entries (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'note',
+      title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      image_asset_id TEXT,
+      scene_id TEXT,
+      x REAL,
+      y REAL,
+      shared_with_players INTEGER NOT NULL DEFAULT 0,
+      items_json TEXT NOT NULL DEFAULT '[]',
+      coins_json TEXT NOT NULL DEFAULT '{"cp":0,"sp":0,"ep":0,"gp":0,"pp":0}',
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS compendium_entries (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      name TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      data_json TEXT NOT NULL DEFAULT '{}'
+    );
+
     CREATE TABLE IF NOT EXISTS audio_sfx (
       id TEXT PRIMARY KEY,
       campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
@@ -220,7 +245,16 @@ export function initDatabase(): { campaignId: string } {
 
   const existing = db.select().from(schema.campaigns).limit(1).get();
   if (existing) {
-    // Keep DM PIN synced with env override if explicitly set
+    // Ensure starter SRD 5.1 compendium exists even on older DB files
+    const hasComp = db
+      .select()
+      .from(schema.compendiumEntries)
+      .where(eq(schema.compendiumEntries.campaignId, existing.id))
+      .limit(1)
+      .get();
+    if (!hasComp) {
+      seedSrdCompendium(existing.id);
+    }
     if (process.env.DM_PIN) {
       db.update(schema.campaigns)
         .set({ dmPinHash: hashSecret(config.dmPin) })
@@ -496,5 +530,136 @@ export function initDatabase(): { campaignId: string } {
       .run();
   }
 
+  seedSrdCompendium(campaignId);
+
+  // Seed one shared loot chest and one handout
+  db.insert(schema.journalEntries)
+    .values({
+      id: nanoid(10),
+      campaignId,
+      kind: "loot",
+      title: "Сундук в таверне",
+      content: "Небольшой окованный сундук с дорожными припасами.",
+      sharedWithPlayers: true,
+      itemsJson: JSON.stringify([
+        { id: "loot_1", name: "Зелье лечения", quantity: 1, weight: 0.5, notes: "2d4+2 HP" },
+        { id: "loot_2", name: "Факел", quantity: 3, weight: 1, notes: "20/40 фт. свет" },
+      ]),
+      coinsJson: JSON.stringify({ cp: 0, sp: 12, ep: 0, gp: 25, pp: 0 }),
+      updatedAt: now,
+    })
+    .run();
+
+  db.insert(schema.journalEntries)
+    .values({
+      id: nanoid(10),
+      campaignId,
+      kind: "handout",
+      title: "Записка трактирщика",
+      content: "«Если направляетесь к старым руинам — не открывайте восточную дверь без факелов.»",
+      sharedWithPlayers: true,
+      updatedAt: now,
+    })
+    .run();
+
   return { campaignId };
+}
+
+function seedSrdCompendium(campaignId: string) {
+  const entries = [
+    // Monsters (SRD 5.1 summary stats)
+    {
+      kind: "monster",
+      name: "Скелет",
+      subtitle: "Нежить, ПО 1/4 • КД 13 • HP 13",
+      data: {
+        ac: 13,
+        hp: 13,
+        speed: 30,
+        abilities: { str: 10, dex: 14, con: 15, int: 6, wis: 8, cha: 5 },
+        damageVulnerabilities: ["дробящий"],
+        damageImmunities: ["яд"],
+        actions: [{ id: "sk_sw", name: "Короткий меч", attackBonus: 4, damageFormula: "1d6+2", damageType: "колющий", range: "5 фт.", description: "" }],
+      },
+    },
+    {
+      kind: "monster",
+      name: "Зомби",
+      subtitle: "Нежить, ПО 1/4 • КД 8 • HP 22",
+      data: {
+        ac: 8,
+        hp: 22,
+        speed: 20,
+        abilities: { str: 13, dex: 6, con: 16, int: 3, wis: 6, cha: 5 },
+        damageImmunities: ["яд"],
+        actions: [{ id: "zb_sl", name: "Удар", attackBonus: 3, damageFormula: "1d6+1", damageType: "дробящий", range: "5 фт.", description: "" }],
+      },
+    },
+    {
+      kind: "monster",
+      name: "Волк",
+      subtitle: "Зверь, ПО 1/4 • КД 13 • HP 11",
+      data: {
+        ac: 13,
+        hp: 11,
+        speed: 40,
+        abilities: { str: 12, dex: 15, con: 12, int: 3, wis: 12, cha: 6 },
+        actions: [{ id: "wf_bt", name: "Укус", attackBonus: 4, damageFormula: "2d4+2", damageType: "колющий", range: "5 фт.", description: "Сл 11 СИЛ или сбит с ног." }],
+      },
+    },
+    {
+      kind: "monster",
+      name: "Разбойник",
+      subtitle: "Гуманоид, ПО 1/8 • КД 12 • HP 11",
+      data: {
+        ac: 12,
+        hp: 11,
+        speed: 30,
+        abilities: { str: 11, dex: 12, con: 12, int: 10, wis: 10, cha: 10 },
+        actions: [
+          { id: "bd_sc", name: "Скимитар", attackBonus: 3, damageFormula: "1d6+1", damageType: "рубящий", range: "5 фт.", description: "" },
+          { id: "bd_cb", name: "Лёгкий арбалет", attackBonus: 3, damageFormula: "1d8+1", damageType: "колющий", range: "80/320 фт.", description: "" },
+        ],
+      },
+    },
+    {
+      kind: "monster",
+      name: "Огр",
+      subtitle: "Великан, ПО 2 • КД 11 • HP 59",
+      data: {
+        ac: 11,
+        hp: 59,
+        speed: 40,
+        abilities: { str: 19, dex: 8, con: 16, int: 5, wis: 7, cha: 7 },
+        actions: [{ id: "og_cl", name: "Палица", attackBonus: 6, damageFormula: "2d8+4", damageType: "дробящий", range: "5 фт.", description: "" }],
+      },
+    },
+    // Spells (SRD 5.1)
+    { kind: "spell", name: "Волшебная стрела", subtitle: "1 круг • Воплощение • 120 фт.", data: { text: "Волшебная стрела (1 круг): 3 дротика по 1d4+1 силовым полем без броска атаки." } },
+    { kind: "spell", name: "Щит", subtitle: "1 круг • Ограждение • Реакция", data: { text: "Щит (1 круг, реакция): +5 к КД до начала вашего следующего хода." } },
+    { kind: "spell", name: "Лечащее слово", subtitle: "1 круг • Воплощение • 60 фт.", data: { text: "Лечащее слово (1 круг, бонусное действие): лечит 1d4 + мод. базовой хар." } },
+    { kind: "spell", name: "Туманный шаг", subtitle: "2 круг • Вызов • 30 фт.", data: { text: "Туманный шаг (2 круг, бонусное действие): телепорт до 30 фт. в видимое место." } },
+    { kind: "spell", name: "Огненный шар", subtitle: "3 круг • Воплощение • Сфера 20 фт.", data: { text: "Огненный шар (3 круг): спасбросок ЛОВ, 8d6 огненного урона (½ при успехе)." } },
+    { kind: "spell", name: "Обнаружение магии", subtitle: "1 круг • Прорицание • Ритуал", data: { text: "Обнаружение магии (1 круг, конц.): чувствуете магию в радиусе 30 фт." } },
+    // Items (SRD 5.1)
+    { kind: "item", name: "Зелье лечения", subtitle: "Обычное • 0.5 фнт.", data: { weight: 0.5, notes: "Восстанавливает 2d4+2 HP." } },
+    { kind: "item", name: "Факел", subtitle: "Снаряжение • 1 фнт.", data: { weight: 1, notes: "Яркий свет 20 фт., тусклый ещё 20 фт." } },
+    { kind: "item", name: "Верёвка (50 фт.)", subtitle: "Снаряжение • 10 фнт.", data: { weight: 10, notes: "Пеньковая верёвка." } },
+    { kind: "item", name: "Инструменты вора", subtitle: "Инструменты • 1 фнт.", data: { weight: 1, notes: "Для вскрытия замков и обезвреживания ловушек." } },
+    { kind: "item", name: "Кольчуга", subtitle: "Тяжёлый доспех • КД 16", data: { weight: 55, notes: "СИЛ 13, помеха на Скрытность." } },
+    { kind: "item", name: "Щит", subtitle: "Доспех • +2 к КД", data: { weight: 6, notes: "+2 к КД." } },
+  ];
+
+  for (const e of entries) {
+    db.insert(schema.compendiumEntries)
+      .values({
+        id: nanoid(10),
+        campaignId,
+        kind: e.kind,
+        name: e.name,
+        subtitle: e.subtitle,
+        dataJson: JSON.stringify(e.data),
+      })
+      .run();
+  }
 }

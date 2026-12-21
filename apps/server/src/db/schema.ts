@@ -189,6 +189,35 @@ export const fogStrokes = sqliteTable("fog_strokes", {
   createdAt: integer("created_at").notNull(),
 });
 
+export const journalEntries = sqliteTable("journal_entries", {
+  id: text("id").primaryKey(),
+  campaignId: text("campaign_id")
+    .notNull()
+    .references(() => campaigns.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull().default("note"),
+  title: text("title").notNull(),
+  content: text("content").notNull().default(""),
+  imageAssetId: text("image_asset_id"),
+  sceneId: text("scene_id"),
+  x: real("x"),
+  y: real("y"),
+  sharedWithPlayers: integer("shared_with_players", { mode: "boolean" }).notNull().default(false),
+  itemsJson: text("items_json").notNull().default("[]"),
+  coinsJson: text("coins_json").notNull().default('{"cp":0,"sp":0,"ep":0,"gp":0,"pp":0}'),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const compendiumEntries = sqliteTable("compendium_entries", {
+  id: text("id").primaryKey(),
+  campaignId: text("campaign_id")
+    .notNull()
+    .references(() => campaigns.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  name: text("name").notNull(),
+  subtitle: text("subtitle").notNull().default(""),
+  dataJson: text("data_json").notNull().default("{}"),
+});
+
 export const audioSfx = sqliteTable("audio_sfx", {
   id: text("id").primaryKey(),
   campaignId: text("campaign_id")
