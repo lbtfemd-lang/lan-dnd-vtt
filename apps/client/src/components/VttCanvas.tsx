@@ -13,6 +13,7 @@ import { useVttStore } from "../store";
 import { generateStarterTavernCanvas } from "../lib/starterMap";
 import { loadImageTexture } from "../lib/textures";
 import { computeVisibilityPolygon } from "../lib/visibility";
+import { drawWallsLayer } from "../lib/wallRenderer";
 
 const STATUS_COLORS: Record<string, number> = {
   healthy: 0x22c55e,
@@ -123,6 +124,7 @@ export function VttCanvas() {
   const overlayLayerRef = useRef<Graphics | null>(null);
   const rulerTextRef = useRef<Text | null>(null);
   const pingLayerRef = useRef<Graphics | null>(null);
+  const hoveredWallIdRef = useRef<string | null>(null);
   const weatherLayerRef = useRef<Graphics | null>(null);
   const cameraInitializedForSceneRef = useRef<string | null>(null);
   const [canvasReady, setCanvasReady] = useState(false);
@@ -565,15 +567,41 @@ export function VttCanvas() {
           // Highlight interactive door on hover
           const hDoor = findDoorAt(pt, state.walls);
           if (hDoor) {
-            hg.moveTo(hDoor.x1, hDoor.y1).lineTo(hDoor.x2, hDoor.y2).stroke({
-              color: 0xfef08a,
-              width: 10,
-              alpha: 0.5,
-            });
             el.style.cursor = "pointer";
+            if (hoveredWallIdRef.current !== hDoor.id && wallLayerRef.current) {
+              hoveredWallIdRef.current = hDoor.id;
+              drawWallsLayer(wallLayerRef.current, state.walls, {
+                isDm: state.me?.role === "dm",
+                editingWalls: false,
+                lightingEnabled: Boolean(scene.lightingEnabled),
+                hoveredWallId: hDoor.id,
+              });
+            }
           } else {
             el.style.cursor = "";
+            if (hoveredWallIdRef.current !== null && wallLayerRef.current) {
+              hoveredWallIdRef.current = null;
+              drawWallsLayer(wallLayerRef.current, state.walls, {
+                isDm: state.me?.role === "dm",
+                editingWalls: false,
+                lightingEnabled: Boolean(scene.lightingEnabled),
+                hoveredWallId: null,
+              });
+            }
           }
+        } else if (state.me?.role === "dm" && (state.tool === "wall" || state.tool === "door")) {
+          const hw = findWallAt(pt, state.walls);
+          const nextId = hw?.id ?? null;
+          if (hoveredWallIdRef.current !== nextId && wallLayerRef.current && scene) {
+            hoveredWallIdRef.current = nextId;
+            drawWallsLayer(wallLayerRef.current, state.walls, {
+              isDm: true,
+              editingWalls: true,
+              lightingEnabled: Boolean(scene.lightingEnabled),
+              hoveredWallId: nextId,
+            });
+          }
+          el.style.cursor = "";
         } else {
           el.style.cursor = "";
         }
@@ -592,11 +620,25 @@ export function VttCanvas() {
         const end = e.altKey
           ? pt
           : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
-        overlay.clear();
-        overlay
-          .moveTo(shapeStart.x, shapeStart.y)
-          .lineTo(end.x, end.y)
-          .stroke({ color: state.tool === "door" ? 0xf59e0b : 0x38bdf8, width: 5 });
+        drawWallsLayer(
+          overlay,
+          [
+            {
+              id: "__preview__",
+              sceneId: scene.id,
+              x1: shapeStart.x,
+              y1: shapeStart.y,
+              x2: end.x,
+              y2: end.y,
+              kind: state.tool,
+              doorState: state.tool === "door" ? "closed" : null,
+              blocksLight: true,
+              blocksSight: true,
+              blocksMovement: true,
+            },
+          ],
+          { isDm: true, editingWalls: true, lightingEnabled: false, hoveredWallId: null }
+        );
         return;
       }
 
@@ -1104,35 +1146,16 @@ export function VttCanvas() {
   useEffect(() => {
     const g = wallLayerRef.current;
     if (!canvasReady || !g) return;
-    g.clear();
     const isDm = useVttStore.getState().me?.role === "dm";
-    for (const w of walls) {
-      if (w.kind === "door" || w.kind === "secret_door") {
-        const color =
-          w.doorState === "open"
-            ? 0x22c55e
-            : w.doorState === "locked"
-            ? 0xef4444
-            : 0xf59e0b;
-        g.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2).stroke({
-          color,
-          width: w.doorState === "open" ? 4 : 8,
-          alpha: w.doorState === "open" ? 0.55 : 0.95,
-        });
-        const mx = (w.x1 + w.x2) / 2;
-        const my = (w.y1 + w.y2) / 2;
-        g.circle(mx, my, 8).fill({ color });
-        g.circle(mx, my, 8).stroke({ color: 0x020617, width: 2 });
-      } else if (isDm || !activeScene?.lightingEnabled) {
-        g.moveTo(w.x1, w.y1).lineTo(w.x2, w.y2).stroke({
-          color: 0x38bdf8,
-          width: 4,
-          alpha: isDm ? 0.75 : 0.35,
-        });
-      }
-    }
+    const editingWalls = isDm && (tool === "wall" || tool === "door");
+    drawWallsLayer(g, walls, {
+      isDm,
+      editingWalls,
+      lightingEnabled: Boolean(activeScene?.lightingEnabled),
+      hoveredWallId: hoveredWallIdRef.current,
+    });
     renderFogAndLighting();
-  }, [walls, activeScene?.lightingEnabled, canvasReady]);
+  }, [walls, activeScene?.lightingEnabled, tool, canvasReady]);
 
   // Render tokens
   useEffect(() => {
