@@ -48,19 +48,15 @@ export function DiceOverlay() {
   if (!visual) return null;
 
   return (
-    <div className="pointer-events-none absolute top-4 right-4 z-30 flex items-center gap-3 rounded-2xl border border-slate-700/80 bg-slate-900/90 px-4 py-3 shadow-2xl backdrop-blur animate-in fade-in zoom-in-95 duration-200">
+    <div className="vtt-glass vtt-pop pointer-events-none absolute top-4 right-4 z-30 flex items-center gap-3.5 rounded-2xl px-4 py-3">
       <div
-        className={`relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-2xl font-black shadow-lg transition-transform ${
+        className={`vtt-dice-anim relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-2xl font-black shadow-lg ${
           visual.isCritSuccess
             ? "bg-emerald-500/25 text-emerald-300 ring-2 ring-emerald-400"
             : visual.isCritFail
             ? "bg-red-500/25 text-red-300 ring-2 ring-red-400"
             : "bg-amber-500/20 text-amber-200 ring-2 ring-amber-400/70"
         }`}
-        style={{
-          transform: "perspective(400px) rotateX(12deg) rotateY(-12deg)",
-          animation: "spin 0.45s cubic-bezier(.2,.9,.3,1) 1",
-        }}
       >
         {visual.total}
       </div>

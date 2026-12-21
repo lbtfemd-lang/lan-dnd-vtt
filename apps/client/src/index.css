@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+:root {
+  --bg-obsidian: #0b0c10;
+  --bg-panel: rgba(16, 18, 25, 0.88);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --accent-gold: #d9a441;
+  --accent-gold-soft: rgba(217, 164, 65, 0.16);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -12,10 +20,54 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  background: var(--bg-obsidian);
+  color: #eceae4;
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-/* Custom subtle scrollbars for desktop panels */
+@keyframes vtt-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vtt-dice-spin {
+  0% {
+    transform: perspective(500px) rotateX(-160deg) rotateY(180deg) scale(0.5);
+    opacity: 0;
+  }
+  65% {
+    transform: perspective(500px) rotateX(10deg) rotateY(-10deg) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(500px) rotateX(0deg) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+.vtt-pop {
+  animation: vtt-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.vtt-dice-anim {
+  animation: vtt-dice-spin 0.48s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.vtt-glass {
+  background: var(--bg-panel);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+/* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -24,9 +76,13 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: rgba(217, 164, 65, 0.22);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
+  background: rgba(217, 164, 65, 0.42);
+}
+
+input[type="range"] {
+  accent-color: var(--accent-gold);
 }

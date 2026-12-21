@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { Shield, Sword, Dices } from "lucide-react";
+import { Dices, Shield, Sparkles, Sword } from "lucide-react";
 import { useVttStore } from "../store";
 import type { UserRole } from "@vtt/shared";
 
-const PALETTE = ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4", "#f97316"];
+const PALETTE = ["#3b82f6", "#10b981", "#d9a441", "#ec4899", "#8b5cf6", "#06b6d4", "#e05a3a"];
 
 export function LoginScreen() {
   const { connectAndJoin, joining, authError } = useVttStore();
   const [name, setName] = useState("");
   const [role, setRole] = useState<UserRole>("player");
   const [pin, setPin] = useState("");
-  const [color, setColor] = useState(PALETTE[0]!);
+  const [color, setColor] = useState(PALETTE[2]!);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -19,57 +19,58 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="h-full w-full flex items-center justify-center bg-radial from-slate-900 via-slate-950 to-black p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-7 shadow-2xl backdrop-blur">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="h-11 w-11 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-400">
-            <Dices className="h-6 w-6" />
+    <div className="relative h-full w-full flex items-center justify-center overflow-hidden bg-[#0b0c10] p-4">
+      <div className="pointer-events-none absolute -top-32 left-1/2 h-96 w-[760px] -translate-x-1/2 rounded-full bg-amber-500/10 blur-[120px]" />
+      <div className="pointer-events-none absolute bottom-0 right-1/4 h-72 w-96 rounded-full bg-sky-500/8 blur-[120px]" />
+
+      <div className="vtt-glass vtt-pop relative z-10 w-full max-w-md rounded-3xl p-8">
+        <div className="flex flex-col items-center text-center mb-7">
+          <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300 shadow-[0_0_30px_rgba(217,164,65,0.2)]">
+            <Dices className="h-7 w-7" />
           </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-50">LAN D&D VTT</h1>
-            <p className="text-xs text-slate-400">Локальный виртуальный стол • v0.1</p>
-          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-50">LAN D&amp;D VTT</h1>
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-400">
+            <Sparkles className="h-3 w-3 text-amber-400" />
+            Виртуальный стол для локальной сети • D&amp;D 5e
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Роль</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setRole("player")}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition ${
-                  role === "player"
-                    ? "border-blue-500 bg-blue-500/15 text-blue-300"
-                    : "border-slate-700 bg-slate-800/60 text-slate-400 hover:border-slate-600"
-                }`}
-              >
-                <Sword className="h-4 w-4" />
-                Игрок
-              </button>
-              <button
-                type="button"
-                onClick={() => setRole("dm")}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-medium transition ${
-                  role === "dm"
-                    ? "border-amber-500 bg-amber-500/15 text-amber-300"
-                    : "border-slate-700 bg-slate-800/60 text-slate-400 hover:border-slate-600"
-                }`}
-              >
-                <Shield className="h-4 w-4" />
-                Мастер (ДМ)
-              </button>
-            </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setRole("player")}
+              className={`flex flex-col items-center gap-1.5 rounded-2xl border px-3 py-3 text-xs font-semibold transition ${
+                role === "player"
+                  ? "border-sky-400/60 bg-sky-500/15 text-sky-200 shadow-inner"
+                  : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-slate-200"
+              }`}
+            >
+              <Sword className="h-5 w-5" />
+              Игрок
+            </button>
+            <button
+              type="button"
+              onClick={() => setRole("dm")}
+              className={`flex flex-col items-center gap-1.5 rounded-2xl border px-3 py-3 text-xs font-semibold transition ${
+                role === "dm"
+                  ? "border-amber-400/60 bg-amber-500/15 text-amber-200 shadow-inner"
+                  : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-slate-200"
+              }`}
+            >
+              <Shield className="h-5 w-5" />
+              Мастер (ДМ)
+            </button>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Имя</label>
+            <label className="block text-xs font-medium text-slate-300 mb-1.5">Ваше имя</label>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={role === "dm" ? "Мастер подземелий" : "Имя игрока или героя"}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+              className="w-full rounded-xl border border-white/10 bg-slate-950/70 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
               autoFocus
               required
             />
@@ -85,22 +86,24 @@ export function LoginScreen() {
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 placeholder="••••"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                className="w-full rounded-xl border border-white/10 bg-slate-950/70 px-4 py-2.5 text-sm tracking-widest text-slate-100 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
                 required
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1.5">Цвет маркера</label>
-            <div className="flex gap-2">
+            <label className="block text-xs font-medium text-slate-300 mb-2">Цвет маркера</label>
+            <div className="flex justify-between">
               {PALETTE.map((c) => (
                 <button
                   key={c}
                   type="button"
                   onClick={() => setColor(c)}
                   className={`h-7 w-7 rounded-full transition ${
-                    color === c ? "ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110" : "opacity-75 hover:opacity-100"
+                    color === c
+                      ? "ring-2 ring-white ring-offset-2 ring-offset-[#101219] scale-110"
+                      : "opacity-70 hover:opacity-100"
                   }`}
                   style={{ backgroundColor: c }}
                 />
@@ -117,9 +120,9 @@ export function LoginScreen() {
           <button
             type="submit"
             disabled={joining || !name.trim()}
-            className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+            className="mt-2 w-full rounded-xl bg-gradient-to-r from-amber-500 to-amber-400 px-4 py-3 text-sm font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:opacity-50"
           >
-            {joining ? "Подключение..." : "Войти за стол"}
+            {joining ? "Подключение..." : "Сесть за стол"}
           </button>
         </form>
       </div>

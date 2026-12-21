@@ -10,6 +10,7 @@ import {
   type Wall,
 } from "@vtt/shared";
 import { useVttStore } from "../store";
+import { generateStarterTavernCanvas } from "../lib/starterMap";
 import { computeVisibilityPolygon } from "../lib/visibility";
 
 const STATUS_COLORS: Record<string, number> = {
@@ -114,6 +115,7 @@ export function VttCanvas() {
   const worldRef = useRef<Container | null>(null);
   const bgLayerRef = useRef<Container | null>(null);
   const gridLayerRef = useRef<Graphics | null>(null);
+  const hoverLayerRef = useRef<Graphics | null>(null);
   const drawingLayerRef = useRef<Graphics | null>(null);
   const tokenLayerRef = useRef<Container | null>(null);
   const wallLayerRef = useRef<Graphics | null>(null);
@@ -134,6 +136,7 @@ export function VttCanvas() {
   const selectedTokenId = useVttStore((s) => s.selectedTokenId);
   const tool = useVttStore((s) => s.tool);
   const pullRequest = useVttStore((s) => s.pullRequest);
+  const recenterNonce = useVttStore((s) => s.recenterNonce);
 
   const activeTurnTokenId =
     encounter?.active ? (encounter.entries[encounter.turnIndex]?.tokenId ?? null) : null;
@@ -538,6 +541,47 @@ export function VttCanvas() {
       const scene = state.activeScene;
       const overlay = overlayLayerRef.current;
 
+      // Update hover cell highlight & coordinates readout
+      if (scene && hoverLayerRef.current) {
+        const col = Math.floor((pt.x - scene.gridOffsetX) / scene.gridSize);
+        const row = Math.floor((pt.y - scene.gridOffsetY) / scene.gridSize);
+        const inside = pt.x >= 0 && pt.y >= 0 && pt.x <= scene.width && pt.y <= scene.height;
+        const hg = hoverLayerRef.current;
+        hg.clear();
+        if (inside && state.tool === "select") {
+          hg.rect(
+            scene.gridOffsetX + col * scene.gridSize,
+            scene.gridOffsetY + row * scene.gridSize,
+            scene.gridSize,
+            scene.gridSize
+          ).fill({ color: 0xd9a441, alpha: 0.08 });
+          hg.rect(
+            scene.gridOffsetX + col * scene.gridSize,
+            scene.gridOffsetY + row * scene.gridSize,
+            scene.gridSize,
+            scene.gridSize
+          ).stroke({ color: 0xd9a441, width: 1.5, alpha: 0.35 });
+          // Highlight interactive door on hover
+          const hDoor = findDoorAt(pt, state.walls);
+          if (hDoor) {
+            hg.moveTo(hDoor.x1, hDoor.y1).lineTo(hDoor.x2, hDoor.y2).stroke({
+              color: 0xfef08a,
+              width: 10,
+              alpha: 0.5,
+            });
+            el.style.cursor = "pointer";
+          } else {
+            el.style.cursor = "";
+          }
+        } else {
+          el.style.cursor = "";
+        }
+        const prev = state.hoverCell;
+        if (!prev || prev.col !== col || prev.row !== row) {
+          state.setHoverCell(inside ? { col, row } : null);
+        }
+      }
+
       if (state.tool === "ruler" && rulerStart) {
         drawRuler(pt);
         return;
@@ -774,6 +818,7 @@ export function VttCanvas() {
       world.scale.set(nextScale);
       world.x = mx - worldX * nextScale;
       world.y = my - worldY * nextScale;
+      useVttStore.getState().setZoomPercent(Math.round(nextScale * 100));
       renderFogAndLighting();
     };
 
@@ -798,6 +843,7 @@ export function VttCanvas() {
       const world = new Container();
       const bgLayer = new Container();
       const gridLayer = new Graphics();
+      const hoverLayer = new Graphics();
       const drawingLayer = new Graphics();
       const tokenLayer = new Container();
       const wallLayer = new Graphics();
@@ -816,13 +862,14 @@ export function VttCanvas() {
       rulerText.anchor.set(0.5);
       rulerText.visible = false;
 
-      world.addChild(bgLayer, gridLayer, drawingLayer, tokenLayer, wallLayer, overlayLayer, weatherLayer, pingLayer, rulerText);
+      world.addChild(bgLayer, gridLayer, hoverLayer, drawingLayer, tokenLayer, wallLayer, overlayLayer, weatherLayer, pingLayer, rulerText);
       app.stage.addChild(world);
 
       appRef.current = app;
       worldRef.current = world;
       bgLayerRef.current = bgLayer;
       gridLayerRef.current = gridLayer;
+      hoverLayerRef.current = hoverLayer;
       drawingLayerRef.current = drawingLayer;
       tokenLayerRef.current = tokenLayer;
       wallLayerRef.current = wallLayer;
@@ -927,6 +974,23 @@ export function VttCanvas() {
     renderFogAndLighting();
   }, [pullRequest, activeScene?.id]);
 
+  // Handle recenter camera button
+  useEffect(() => {
+    if (!recenterNonce || !containerRef.current || !worldRef.current || !activeScene) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const world = worldRef.current;
+    const focusW = activeScene.backgroundUrl ? activeScene.width : 1120;
+    const focusH = activeScene.backgroundUrl ? activeScene.height : 740;
+    const scale = Math.max(0.45, Math.min(1.05, Math.min(rect.width / focusW, rect.height / focusH) * 0.92));
+    world.scale.set(scale);
+    const centerX = activeScene.backgroundUrl ? activeScene.width / 2 : 770;
+    const centerY = activeScene.backgroundUrl ? activeScene.height / 2 : 665;
+    world.x = rect.width / 2 - centerX * scale;
+    world.y = rect.height / 2 - centerY * scale;
+    useVttStore.getState().setZoomPercent(Math.round(scale * 100));
+    renderFogAndLighting();
+  }, [recenterNonce, activeScene]);
+
   // Render scene background + grid
   useEffect(() => {
     const bgLayer = bgLayerRef.current;
@@ -938,12 +1002,12 @@ export function VttCanvas() {
     bgLayer.removeChildren();
     gridLayer.clear();
 
-    const frame = new Graphics();
-    frame.rect(0, 0, activeScene.width, activeScene.height).fill({ color: 0x0f172a });
-    frame.rect(0, 0, activeScene.width, activeScene.height).stroke({ color: 0x334155, width: 2 });
-    bgLayer.addChild(frame);
-
     if (activeScene.backgroundUrl) {
+      const frame = new Graphics();
+      frame.rect(0, 0, activeScene.width, activeScene.height).fill({ color: 0x0f172a });
+      frame.rect(0, 0, activeScene.width, activeScene.height).stroke({ color: 0x334155, width: 2 });
+      bgLayer.addChild(frame);
+
       const url = activeScene.backgroundUrl;
       const isVideo = Boolean(activeScene.backgroundMimeType?.startsWith("video/"));
       if (isVideo) {
@@ -975,6 +1039,16 @@ export function VttCanvas() {
         };
         void loadBg();
       }
+    } else {
+      // Beautiful procedural starter tavern battlemap when no image is uploaded
+      const tavernCanvas = generateStarterTavernCanvas(
+        activeScene.width,
+        activeScene.height,
+        activeScene.gridSize
+      );
+      const tex = Texture.from(tavernCanvas);
+      const sprite = new Sprite(tex);
+      bgLayer.addChild(sprite);
     }
 
     const { gridSize, gridOffsetX, gridOffsetY, gridColor, gridOpacity, width, height } = activeScene;
@@ -992,11 +1066,15 @@ export function VttCanvas() {
     if (world && el && cameraInitializedForSceneRef.current !== activeScene.id) {
       cameraInitializedForSceneRef.current = activeScene.id;
       const rect = el.getBoundingClientRect();
-      const fitScale = Math.min(rect.width / activeScene.width, rect.height / activeScene.height, 1);
-      const scale = Math.max(0.45, Math.min(1.0, fitScale * 1.15));
+      const focusW = activeScene.backgroundUrl ? activeScene.width : 1120;
+      const focusH = activeScene.backgroundUrl ? activeScene.height : 740;
+      const scale = Math.max(0.45, Math.min(1.05, Math.min(rect.width / focusW, rect.height / focusH) * 0.92));
       world.scale.set(scale);
-      world.x = rect.width / 2 - (activeScene.width * scale) / 2;
-      world.y = rect.height / 2 - (activeScene.height * scale) / 2;
+      const centerX = activeScene.backgroundUrl ? activeScene.width / 2 : 770;
+      const centerY = activeScene.backgroundUrl ? activeScene.height / 2 : 665;
+      world.x = rect.width / 2 - centerX * scale;
+      world.y = rect.height / 2 - centerY * scale;
+      useVttStore.getState().setZoomPercent(Math.round(scale * 100));
     }
 
     renderFogAndLighting();
@@ -1065,9 +1143,14 @@ export function VttCanvas() {
       const isSelected = t.id === selectedTokenId;
       const isActiveTurn = t.id === activeTurnTokenId;
 
+      // Soft grounding drop shadow under token
+      const shadow = new Graphics();
+      shadow.ellipse(0, 6, radius * 0.96, radius * 0.9).fill({ color: 0x000000, alpha: 0.45 });
+      container.addChild(shadow);
+
       if (isActiveTurn) {
         const turnRing = new Graphics();
-        turnRing.circle(0, 0, radius + 11).fill({ color: 0xf59e0b, alpha: 0.22 });
+        turnRing.circle(0, 0, radius + 12).fill({ color: 0xd9a441, alpha: 0.24 });
         turnRing.circle(0, 0, radius + 9).stroke({ color: 0xfbbf24, width: 3.5, alpha: 0.95 });
         container.addChild(turnRing);
       }
@@ -1080,8 +1163,9 @@ export function VttCanvas() {
 
       const disc = new Graphics();
       disc.circle(0, 0, radius).fill({ color: baseColor });
+      disc.circle(0, 0, radius - 2).stroke({ color: 0xffffff, width: 1, alpha: 0.18 });
       disc.circle(0, 0, radius).stroke({
-        color: t.hidden ? 0xef4444 : 0xe2e8f0,
+        color: t.hidden ? 0xef4444 : 0xd9a441,
         width: t.hidden ? 3 : 2.5,
       });
       container.addChild(disc);

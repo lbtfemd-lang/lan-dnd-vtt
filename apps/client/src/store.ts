@@ -97,6 +97,11 @@ interface VttState {
   templateKind: TemplateKind;
   drawColor: string;
   rightTab: RightTab;
+  rightPanelOpen: boolean;
+  dmPin: string | null;
+  zoomPercent: number;
+  hoverCell: { col: number; row: number } | null;
+  recenterNonce: number;
   selectedTokenId: string | null;
   openActorId: string | null;
   toast: { type: "error" | "info"; text: string } | null;
@@ -112,6 +117,10 @@ interface VttState {
   setTemplateKind: (kind: TemplateKind) => void;
   setDrawColor: (color: string) => void;
   setRightTab: (tab: RightTab) => void;
+  setRightPanelOpen: (open: boolean) => void;
+  setZoomPercent: (zoom: number) => void;
+  setHoverCell: (cell: { col: number; row: number } | null) => void;
+  recenterCamera: () => void;
   setSelectedTokenId: (id: string | null) => void;
   setOpenActorId: (id: string | null) => void;
   focusLocalCamera: (x: number, y: number) => void;
@@ -229,6 +238,7 @@ interface VttState {
 }
 
 const SESSION_KEY = "lan_dnd_vtt_session_token";
+const DM_PIN_KEY = "lan_dnd_vtt_dm_pin";
 let toastTimer: number | null = null;
 
 function applySnapshot(set: (partial: Partial<VttState>) => void, snap: SessionSnapshot) {
@@ -287,8 +297,13 @@ export const useVttStore = create<VttState>((set, get) => ({
 
   tool: "select",
   templateKind: "circle",
-  drawColor: "#f97316",
+  drawColor: "#d9a441",
   rightTab: "chat",
+  rightPanelOpen: true,
+  dmPin: sessionStorage.getItem(DM_PIN_KEY),
+  zoomPercent: 100,
+  hoverCell: null,
+  recenterNonce: 0,
   selectedTokenId: null,
   openActorId: null,
   toast: null,
@@ -533,6 +548,13 @@ export const useVttStore = create<VttState>((set, get) => ({
           resolve(false);
           return;
         }
+        if (role === "dm" && pin) {
+          sessionStorage.setItem(DM_PIN_KEY, pin);
+          set({ dmPin: pin });
+        } else {
+          sessionStorage.removeItem(DM_PIN_KEY);
+          set({ dmPin: null });
+        }
         applySnapshot(set, res.data);
         resolve(true);
       });
@@ -541,11 +563,13 @@ export const useVttStore = create<VttState>((set, get) => ({
 
   logout: () => {
     sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(DM_PIN_KEY);
     get().socket?.disconnect();
     set({
       socket: null,
       connected: false,
       me: null,
+      dmPin: null,
       campaign: null,
       users: [],
       scenes: [],
@@ -562,7 +586,11 @@ export const useVttStore = create<VttState>((set, get) => ({
   setTool: (tool) => set({ tool }),
   setTemplateKind: (templateKind) => set({ templateKind }),
   setDrawColor: (drawColor) => set({ drawColor }),
-  setRightTab: (rightTab) => set({ rightTab }),
+  setRightTab: (rightTab) => set({ rightTab, rightPanelOpen: true }),
+  setRightPanelOpen: (rightPanelOpen) => set({ rightPanelOpen }),
+  setZoomPercent: (zoomPercent) => set({ zoomPercent }),
+  setHoverCell: (hoverCell) => set({ hoverCell }),
+  recenterCamera: () => set({ recenterNonce: Date.now() }),
   setSelectedTokenId: (id) => set({ selectedTokenId: id }),
   setOpenActorId: (id) => set({ openActorId: id }),
 
