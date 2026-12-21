@@ -1,0 +1,12 @@
+services:
+  vtt:
+    build: .
+    container_name: lan-dnd-vtt
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - DM_PIN=${DM_PIN:-1234}
+    volumes:
+      - ./data:/app/data

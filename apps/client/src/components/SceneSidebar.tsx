@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  Archive,
   BrickWall,
   Database,
   DoorClosed,
@@ -14,6 +15,7 @@ import {
   MousePointer2,
   Pencil,
   Plus,
+  QrCode,
   Radio,
   Ruler,
   Undo2,
@@ -21,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { useVttStore, type TemplateKind, type ToolMode } from "../store";
+import { InviteModal } from "./InviteModal";
 
 const BASE_TOOLS: { id: ToolMode; label: string; icon: typeof MousePointer2 }[] = [
   { id: "select", label: "Выбор", icon: MousePointer2 },
@@ -71,6 +74,7 @@ export function SceneSidebar() {
   } = useVttStore();
 
   const [newSceneName, setNewSceneName] = useState("");
+  const [inviteOpen, setInviteOpen] = useState(false);
   const mapInputRef = useRef<HTMLInputElement | null>(null);
   const isDm = me?.role === "dm";
 
@@ -419,17 +423,39 @@ export function SceneSidebar() {
                     />
                   </div>
 
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pin = window.prompt("PIN ДМа для бэкапа SQLite:", "1234");
+                        if (!pin) return;
+                        window.open(`/api/backup/db?pin=${encodeURIComponent(pin)}`, "_blank");
+                      }}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 py-1 text-[10px] text-slate-300 hover:bg-slate-700"
+                    >
+                      <Database className="h-3 w-3" />
+                      SQLite
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pin = window.prompt("PIN ДМа для полного экспорта ZIP:", "1234");
+                        if (!pin) return;
+                        window.open(`/api/backup/zip?pin=${encodeURIComponent(pin)}`, "_blank");
+                      }}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 py-1 text-[10px] text-slate-300 hover:bg-slate-700"
+                    >
+                      <Archive className="h-3 w-3" />
+                      ZIP
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const pin = window.prompt("Введите PIN ДМа для скачивания бэкапа SQLite:", "1234");
-                      if (!pin) return;
-                      window.open(`/api/backup/db?pin=${encodeURIComponent(pin)}`, "_blank");
-                    }}
-                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+                    onClick={() => setInviteOpen(true)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
                   >
-                    <Database className="h-3 w-3" />
-                    Бэкап SQLite
+                    <QrCode className="h-3.5 w-3.5" />
+                    Пригласить (QR)
                   </button>
                 </div>
               )}
@@ -471,6 +497,7 @@ export function SceneSidebar() {
       <div className="border-t border-slate-800 px-3 py-2 text-[10px] text-slate-500 leading-relaxed">
         Клик по двери — открыть • ПКМ — пинг • WASD — шаг
       </div>
+      <InviteModal open={inviteOpen} onClose={() => setInviteOpen(false)} />
     </aside>
   );
 }

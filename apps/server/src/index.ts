@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ZipArchive } from "archiver";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -37,6 +38,33 @@ async function main() {
     reply.header("Content-Disposition", `attachment; filename="${backupName}"`);
     reply.type("application/x-sqlite3");
     return reply.send(data);
+  });
+
+  app.get<{ Querystring: { pin?: string } }>("/api/backup/zip", async (req, reply) => {
+    if (req.query.pin !== config.dmPin) {
+      return reply.code(403).send({ error: "Неверный PIN ДМа" });
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const dbSnapName = `vtt-snap-${stamp}.sqlite`;
+    const dbSnapPath = path.join(config.dataDir, dbSnapName);
+    await sqlite.backup(dbSnapPath);
+
+    reply.raw.writeHead(200, {
+      "Content-Type": "application/zip",
+      "Content-Disposition": `attachment; filename="lan-dnd-vtt-campaign-${stamp}.zip"`,
+    });
+
+    const archive = new ZipArchive({ zlib: { level: 6 } });
+    archive.on("end", () => {
+      if (fs.existsSync(dbSnapPath)) fs.unlinkSync(dbSnapPath);
+    });
+    archive.pipe(reply.raw);
+    archive.file(dbSnapPath, { name: "vtt.sqlite" });
+    if (fs.existsSync(config.uploadsDir)) {
+      archive.directory(config.uploadsDir, "uploads");
+    }
+    await archive.finalize();
+    return reply;
   });
 
   registerAssetRoutes(app, campaignId);
