@@ -1,4 +1,4 @@
-export type BuiltinMapPresetId = "tavern" | "dungeon" | "forest" | "arena" | "ship";
+export type BuiltinMapPresetId = "tavern" | "dungeon" | "forest" | "arena" | "ship" | "outpost";
 
 export interface BuiltinMapPresetMeta {
   id: BuiltinMapPresetId;
@@ -667,6 +667,146 @@ function drawShip(ctx: CanvasRenderingContext2D, width: number, height: number) 
   ctx.stroke();
 }
 
+function drawOutpost(ctx: CanvasRenderingContext2D, width: number, height: number, gridSize: number) {
+  const rand = makeRand(7331);
+  ctx.fillStyle = "#120c18";
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle violet-tinted stone shadow outside the outpost halls
+  ctx.strokeStyle = "rgba(128, 92, 160, 0.16)";
+  ctx.lineWidth = 2;
+  for (let x = -height; x < width + height; x += 20) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + height, height);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 65; i++) {
+    const rx = rand() * width;
+    const ry = rand() * height;
+    ctx.fillStyle = `rgba(56, 38, 72, ${0.14 + rand() * 0.14})`;
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, 24 + rand() * 32, 16 + rand() * 24, 6);
+    ctx.fill();
+  }
+
+  const drawStoneChamber = (x: number, y: number, w: number, h: number, tint = 0) => {
+    ctx.save();
+    ctx.shadowColor = "rgba(5, 2, 8, 0.78)";
+    ctx.shadowBlur = 34;
+    ctx.fillStyle = "#26212c";
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+
+    for (let ty = y; ty < y + h; ty += gridSize) {
+      for (let tx = x; tx < x + w; tx += gridSize) {
+        const delta = Math.floor(rand() * 14 - 7);
+        ctx.fillStyle = `rgb(${56 + tint + delta}, ${51 + Math.floor(tint * 0.6) + delta}, ${60 + delta})`;
+        ctx.fillRect(tx + 2, ty + 2, gridSize - 4, gridSize - 4);
+        ctx.strokeStyle = "rgba(255, 232, 185, 0.05)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(tx + 4, ty + 4, gridSize - 8, gridSize - 8);
+        if (rand() > 0.56) {
+          ctx.strokeStyle = "rgba(12, 8, 16, 0.5)";
+          ctx.beginPath();
+          ctx.moveTo(tx + 12 + rand() * 24, ty + 10);
+          ctx.lineTo(tx + 28 + rand() * 24, ty + 32 + rand() * 20);
+          ctx.stroke();
+        }
+      }
+    }
+  };
+
+  // West hall, threshold corridor, east ambush chamber matching "Старая застава"
+  drawStoneChamber(140, 70, 490, 490, 5);
+  drawStoneChamber(630, 280, 140, 140, -1);
+  drawStoneChamber(770, 140, 420, 420, -6);
+
+  // Woven crimson & brass stag rug in the west hall
+  ctx.fillStyle = "#6e1f27";
+  ctx.fillRect(365, 225, 210, 250);
+  ctx.strokeStyle = "#c99748";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(373, 233, 194, 234);
+  ctx.strokeStyle = "rgba(248, 226, 165, 0.25)";
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(387, 247, 166, 206);
+  // Subtle woven stag emblem in rug center
+  ctx.strokeStyle = "rgba(230, 196, 139, 0.28)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(470, 350, 22, 0.3, Math.PI - 0.3);
+  ctx.stroke();
+
+  // Warm stone forge & flickering firelight on west wall
+  drawGlow(ctx, 185, 315, 260, "255, 146, 48", 0.44);
+  ctx.fillStyle = "#261b17";
+  ctx.fillRect(144, 264, 48, 102);
+  ctx.strokeStyle = "#120c14";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(144, 264, 48, 102);
+  ctx.fillStyle = "#ea580c";
+  ctx.beginPath();
+  ctx.arc(169, 315, 15, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fef08a";
+  ctx.beginPath();
+  ctx.arc(169, 315, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Timber tactical table along south wall with map scroll & warm lantern
+  ctx.fillStyle = "#4d321c";
+  ctx.fillRect(280, 500, 186, 42);
+  ctx.strokeStyle = "#160e09";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(280, 500, 186, 42);
+  ctx.fillStyle = "#e8d5af";
+  ctx.fillRect(342, 508, 62, 26);
+  drawGlow(ctx, 314, 520, 95, "255, 186, 72", 0.32);
+
+  // Wooden crates & rope near south-west corner
+  ctx.fillStyle = "#54371e";
+  ctx.fillRect(156, 488, 44, 44);
+  ctx.strokeStyle = "#170f09";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(156, 488, 44, 44);
+  ctx.beginPath();
+  ctx.moveTo(156, 488);
+  ctx.lineTo(200, 532);
+  ctx.stroke();
+
+  // Noticeboard timber mount & guild banner on north wall
+  ctx.fillStyle = "#1f4d3a";
+  ctx.fillRect(326, 74, 42, 20);
+  ctx.fillStyle = "#5c3d22";
+  ctx.fillRect(422, 74, 66, 16);
+  ctx.fillStyle = "#e8d5af";
+  ctx.fillRect(430, 77, 16, 10);
+  ctx.fillRect(452, 76, 14, 11);
+
+  // Stone pillars with crisp dark ink outlines
+  const pillars: [number, number][] = [
+    [280, 140],
+    [280, 420],
+    [980, 210],
+    [980, 420],
+  ];
+  for (const [px, py] of pillars) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+    ctx.fillRect(px + 10, py + 12, gridSize - 16, gridSize - 16);
+    ctx.fillStyle = "#62586c";
+    ctx.fillRect(px + 6, py + 6, gridSize - 12, gridSize - 12);
+    ctx.strokeStyle = "#140e18";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(px + 6, py + 6, gridSize - 12, gridSize - 12);
+  }
+
+  // Door lanterns & east hall iron brazier
+  drawGlow(ctx, 608, 254, 140, "255, 178, 68", 0.36);
+  drawGlow(ctx, 608, 446, 140, "255, 178, 68", 0.36);
+  drawBrazier(ctx, 1135, 350);
+}
+
 export function generatePresetMapCanvas(
   preset: BuiltinMapPresetId,
   width: number,
@@ -679,6 +819,9 @@ export function generatePresetMapCanvas(
   const ctx = canvas.getContext("2d")!;
 
   switch (preset) {
+    case "outpost":
+      drawOutpost(ctx, width, height, gridSize);
+      break;
     case "dungeon":
       drawDungeon(ctx, width, height, gridSize);
       break;
@@ -703,6 +846,7 @@ export function generatePresetMapCanvas(
 /** Infers a built-in preset when the server hasn't stored one explicitly */
 export function inferPresetFromSceneName(name: string): BuiltinMapPresetId {
   const lower = name.toLowerCase();
+  if (lower.includes("застав")) return "outpost";
   if (lower.includes("склеп") || lower.includes("подзем") || lower.includes("данж")) return "dungeon";
   if (lower.includes("лес") || lower.includes("полян") || lower.includes("засад")) return "forest";
   if (lower.includes("арен") || lower.includes("колиз")) return "arena";

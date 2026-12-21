@@ -20,7 +20,6 @@ export function DiceOverlay() {
   useEffect(() => {
     const latest = messages[messages.length - 1];
     if (!latest || latest.id === lastSeenId) return;
-    // Skip initial history burst
     if (lastSeenId === null) {
       setLastSeenId(latest.id);
       return;
@@ -47,28 +46,35 @@ export function DiceOverlay() {
 
   if (!visual) return null;
 
+  const cleanLabel = visual.label.startsWith(`${visual.authorName}:`)
+    ? visual.label.slice(visual.authorName.length + 1).trim()
+    : visual.label;
+
   return (
-    <div className="vtt-pop pointer-events-none absolute bottom-3 right-3 z-10 flex items-center gap-3.5 rounded-2xl border border-white/15 bg-[#12141d]/95 px-4 py-3 shadow-2xl backdrop-blur-md">
+    <div
+      aria-live="polite"
+      className="vtt-metal vtt-pop pointer-events-none flex items-center gap-3 rounded-md px-3.5 py-2 2xl:px-4 2xl:py-2.5"
+    >
       <div
-        className={`vtt-dice-anim relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-2xl font-black shadow-lg ${
+        className={`vtt-dice-anim relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-lg font-bold 2xl:h-12 2xl:w-12 2xl:text-xl ${
           visual.isCritSuccess
-            ? "bg-emerald-500/25 text-emerald-300 ring-2 ring-emerald-400"
+            ? "border-[#6bd597] bg-[#132920] text-[#6bd597]"
             : visual.isCritFail
-            ? "bg-red-500/25 text-red-300 ring-2 ring-red-400"
-            : "bg-amber-500/20 text-amber-200 ring-2 ring-amber-400/70"
+            ? "border-[#e44451] bg-[#3b1523] text-[#fecdd3]"
+            : "border-[#e6c48b] bg-[#2a211b] text-[#ffdf8d]"
         }`}
       >
         {visual.total}
       </div>
-      <div className="min-w-0 max-w-52">
-        <div className="text-[11px] font-semibold" style={{ color: visual.authorColor }}>
+      <div className="min-w-0 max-w-52 2xl:max-w-64">
+        <div className="text-[12px] font-semibold truncate 2xl:text-[13px]" style={{ color: visual.authorColor }}>
           {visual.authorName}
         </div>
-        <div className="truncate text-xs font-medium text-slate-100">{visual.label}</div>
-        <div className="font-mono text-[10px] text-slate-400">
+        <div className="vtt-serif truncate text-[13px] text-[#f8eaca] 2xl:text-[14px]">{cleanLabel}</div>
+        <div className="text-[11px] text-[#cab6ce] 2xl:text-[12px]">
           {visual.formula}
-          {visual.isCritSuccess && " • КРИТ!"}
-          {visual.isCritFail && " • КРИТ. ПРОВАЛ!"}
+          {visual.isCritSuccess && " • КРИТ"}
+          {visual.isCritFail && " • КРИТ. ПРОВАЛ"}
         </div>
       </div>
     </div>

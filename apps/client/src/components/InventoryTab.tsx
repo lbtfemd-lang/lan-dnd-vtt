@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Axe,
   Backpack,
@@ -49,8 +50,8 @@ const CATEGORY_META: Record<
   magic: {
     label: "Магия",
     icon: Sparkles,
-    badge: "bg-purple-500/15 text-purple-300 border-purple-500/30",
-    accent: "border-l-purple-500/70",
+    badge: "bg-[#222834] text-[#9ec0d9] border-[#6984a1]/40",
+    accent: "border-l-[#7eb8d6]/75",
   },
   gear: {
     label: "Снаряжение",
@@ -103,8 +104,8 @@ function getItemVisual(item: ActorItem): {
   if (/кольц|амулет|медальон|ожерел|кристалл|жемчуг|рубин|амул/.test(n)) {
     return {
       icon: Gem,
-      badge: "bg-purple-500/15 text-purple-300 border-purple-500/35",
-      accent: "border-l-purple-500/80",
+      badge: "bg-[#25211a] text-[#e6c48b] border-[#a88955]/40",
+      accent: "border-l-[#d6b77f]/80",
       isPotion: false,
     };
   }
@@ -273,15 +274,15 @@ export function InventoryTab({
       {/* Top Overview: Equipped slots + Coins + Weight & Attunement */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         {/* Coin Pouch */}
-        <div className="rounded-2xl border border-amber-400/20 bg-gradient-to-br from-[#1d1810] to-black/40 p-3 space-y-2">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300/80">
+        <div className="rounded-lg border border-[#a88955]/30 bg-[#17141a] p-3 space-y-2">
+          <div className="text-xs font-medium text-[#e6c48b]">
             Кошель
           </div>
           <div className="grid grid-cols-5 gap-1.5">
             {COIN_META.map((c) => (
               <div key={c.key} className="flex flex-col items-center gap-1">
                 <div
-                  className={`flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br text-[9px] font-black shadow ${c.color}`}
+                  className={`flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br text-[10px] font-semibold shadow ${c.color}`}
                 >
                   {c.label}
                 </div>
@@ -299,7 +300,7 @@ export function InventoryTab({
                       },
                     })
                   }
-                  className="w-full rounded-md border border-white/10 bg-black/40 py-0.5 text-center font-mono text-xs font-bold text-slate-100 focus:border-amber-400 focus:outline-none"
+                  className="w-full rounded-md border border-white/10 bg-black/40 py-0.5 text-center font-mono text-xs font-semibold tabular-nums text-[#f8eaca] focus:border-[#d6b77f] focus:outline-none"
                 />
               </div>
             ))}
@@ -307,18 +308,19 @@ export function InventoryTab({
         </div>
 
         {/* Weight & Attunement */}
-        <div className="rounded-2xl border border-white/10 bg-black/30 p-3 flex flex-col justify-between gap-2.5">
+        <div className="rounded-lg border border-[#a88955]/25 bg-[#16141a] p-3 flex flex-col justify-between gap-2.5">
           <div>
-            <div className="flex items-center justify-between text-[11px] mb-1">
-              <span className="text-slate-400 font-medium">Нагрузка</span>
-              <span className={`font-mono font-bold ${overloaded ? "text-red-400" : "text-slate-100"}`}>
-                {totalWeight} / {carryCapacity} фнт. {overloaded && "⚠"}
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#b5a795] font-medium">Нагрузка</span>
+              <span className={`inline-flex items-center gap-1 font-mono font-semibold tabular-nums ${overloaded ? "text-red-400" : "text-[#f8eaca]"}`}>
+                {totalWeight} / {carryCapacity} фнт.
+                {overloaded && <AlertTriangle className="h-3.5 w-3.5 text-[#e44451]" aria-label="Перегруз" />}
               </span>
             </div>
-            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#100e13]">
               <div
-                className={`h-full transition-all duration-300 ${
-                  overloaded ? "bg-red-500" : weightPct > 66 ? "bg-amber-500" : "bg-emerald-500"
+                className={`h-full transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  overloaded ? "bg-[#e44451]" : weightPct > 66 ? "bg-[#d6b77f]" : "bg-[#6bd597]"
                 }`}
                 style={{ width: `${weightPct}%` }}
               />
@@ -326,21 +328,21 @@ export function InventoryTab({
           </div>
 
           <div className="flex items-center justify-between border-t border-white/10 pt-2">
-            <span className="text-[11px] text-slate-400 font-medium">Настройка (магия)</span>
+            <span className="text-xs text-[#b5a795] font-medium">Настройка (магия)</span>
             <div className="flex items-center gap-1.5">
               {[1, 2, 3].map((n) => (
                 <span
                   key={n}
-                  className={`h-3.5 w-3.5 rotate-45 rounded-[3px] border transition ${
+                  className={`h-3.5 w-3.5 rotate-45 rounded-[3px] border transition-colors ${
                     attunedCount >= n
                       ? attunedCount > 3
                         ? "border-red-400 bg-red-500"
-                        : "border-purple-300 bg-purple-400 shadow-[0_0_8px_rgba(192,132,252,0.6)]"
-                      : "border-slate-600 bg-slate-900"
+                        : "border-[#ffdf8d] bg-[#e6c48b]"
+                      : "border-[#4b3e33] bg-[#131117]"
                   }`}
                 />
               ))}
-              <span className={`ml-1 font-mono text-xs font-bold ${attunedCount > 3 ? "text-red-400" : "text-purple-200"}`}>
+              <span className={`ml-1 font-mono text-xs font-semibold tabular-nums ${attunedCount > 3 ? "text-red-400" : "text-[#e6c48b]"}`}>
                 {attunedCount}/3
               </span>
             </div>
@@ -348,8 +350,8 @@ export function InventoryTab({
         </div>
 
         {/* Equipped quick showcase */}
-        <div className="rounded-2xl border border-white/10 bg-black/30 p-3 space-y-1.5">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-300/80">
+        <div className="rounded-lg border border-[#a88955]/25 bg-[#16141a] p-3 space-y-1.5">
+          <div className="text-xs font-medium text-[#6bd597]">
             Надето ({equippedItems.length})
           </div>
           {equippedItems.length === 0 ? (
@@ -377,7 +379,7 @@ export function InventoryTab({
       {/* Quick add chips */}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1">Быстро добавить:</span>
+          <span className="text-xs font-medium text-[#b5a795] mr-1">Быстро добавить:</span>
           {QUICK_ITEMS.map((qi) => (
             <button
               key={qi.name}
@@ -555,10 +557,10 @@ export function InventoryTab({
                     type="button"
                     disabled={!canEdit}
                     onClick={() => updateItem(it.id, { attuned: !it.attuned })}
-                    className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                       it.attuned
-                        ? "border-purple-400/50 bg-purple-500/20 text-purple-200"
-                        : "border-white/10 bg-white/5 text-slate-400 hover:text-slate-200"
+                        ? "border-[#d6b77f]/60 bg-[#2b2317] text-[#ffdf8d]"
+                        : "border-white/10 bg-white/5 text-[#b5a795] hover:text-[#f8eaca]"
                     }`}
                   >
                     {it.attuned ? "Настроено" : "Настроить"}
@@ -633,7 +635,7 @@ export function InventoryTab({
       {/* Notes */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+          <div className="text-xs font-medium text-[#b5a795] mb-1">
             Заметки персонажа
           </div>
           <textarea
@@ -642,12 +644,12 @@ export function InventoryTab({
             value={draftStats.notes}
             onChange={(e) => setDraftStats({ ...draftStats, notes: e.target.value })}
             onBlur={() => commit(draftStats)}
-            className="w-full rounded-2xl border border-white/10 bg-black/30 p-3 text-xs text-slate-200 focus:outline-none"
+            className="w-full rounded-lg border border-white/10 bg-[#141218] p-3 text-xs text-[#f8eaca] focus:outline-none"
           />
         </div>
         {isDm && (
           <div>
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400 mb-1">
+            <div className="text-xs font-medium text-[#e6c48b] mb-1">
               Секретные заметки ДМа
             </div>
             <textarea
@@ -655,7 +657,7 @@ export function InventoryTab({
               value={draftStats.gmNotes}
               onChange={(e) => setDraftStats({ ...draftStats, gmNotes: e.target.value })}
               onBlur={() => commit(draftStats)}
-              className="w-full rounded-2xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-100 focus:outline-none"
+              className="w-full rounded-lg border border-[#a88955]/35 bg-[#1b1713] p-3 text-xs text-[#f8eaca] focus:outline-none"
             />
           </div>
         )}

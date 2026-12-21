@@ -147,8 +147,10 @@ export function drawWallsLayer(g: Graphics, walls: Wall[], opts: RenderWallOptio
         if (isLocked) {
           g.circle(mx, my, 10).fill({ color: 0x1f1114, alpha: 0.95 });
           g.circle(mx, my, 10).stroke({ color: 0xef4444, width: 1.8 });
-          // Padlock shackle
-          g.arc(mx, my - 2, 3.2, Math.PI, 0).stroke({ color: 0xfca5a5, width: 1.6 });
+          // Padlock shackle (moveTo avoids Pixi v8 connecting from (0,0) before arc)
+          g.moveTo(mx - 3.2, my - 2)
+            .arc(mx, my - 2, 3.2, Math.PI, 0)
+            .stroke({ color: 0xfca5a5, width: 1.6 });
           // Padlock body
           g.roundRect(mx - 4.2, my - 1.5, 8.4, 6.8, 1.5).fill({ color: 0xef4444 });
         } else if (isSecret && opts.isDm) {

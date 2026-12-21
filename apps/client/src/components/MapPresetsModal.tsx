@@ -7,6 +7,7 @@ import {
   type BuiltinMapPresetMeta,
 } from "../lib/starterMap";
 import { useVttStore } from "../store";
+import { useModalFocus } from "../lib/useModalFocus";
 
 function PresetThumb({ preset }: { preset: BuiltinMapPresetMeta }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
@@ -37,6 +38,7 @@ interface MapPresetsModalProps {
 
 export function MapPresetsModal({ open, onClose }: MapPresetsModalProps) {
   const { createScene, switchScene, upsertWall, showToast } = useVttStore();
+  const dialogRef = useModalFocus(open, onClose);
 
   if (!open) return null;
 
@@ -66,17 +68,22 @@ export function MapPresetsModal({ open, onClose }: MapPresetsModalProps) {
       onClick={onClose}
     >
       <div
-        className="vtt-glass vtt-pop flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl p-6"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Готовые локации"
+        tabIndex={-1}
+        className="vtt-metal vtt-pop flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg p-6 focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
+            <div className="flex h-9 w-9 items-center justify-center rounded-md border border-[#a88955]/45 bg-[#201b16] text-[#e6c48b]">
               <MapIcon className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-50">Готовые локации</h2>
-              <p className="text-[11px] text-slate-400">
+              <h2 className="vtt-serif text-lg font-normal text-[#ffdf8d]">Готовые локации</h2>
+              <p className="text-xs text-[#b5a795]">
                 Встроенные оффлайн-карты — клик мгновенно создаст сцену
               </p>
             </div>
@@ -84,7 +91,7 @@ export function MapPresetsModal({ open, onClose }: MapPresetsModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+            className="rounded-md p-1.5 text-[#b5a795] hover:bg-white/10 hover:text-[#f8eaca]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -96,14 +103,14 @@ export function MapPresetsModal({ open, onClose }: MapPresetsModalProps) {
               key={p.id}
               type="button"
               onClick={() => void handlePick(p)}
-              className="group flex flex-col gap-2 rounded-2xl border border-white/10 bg-black/30 p-2.5 text-left transition hover:border-amber-400/60 hover:bg-amber-500/[0.06]"
+              className="group flex flex-col gap-2 rounded-lg border border-[#a88955]/25 bg-[#141218] p-2.5 text-left transition-colors hover:border-[#d6b77f]/70 hover:bg-[#1e1915]"
             >
               <PresetThumb preset={p} />
               <div className="px-1 pb-1">
-                <div className="text-xs font-bold text-slate-100 group-hover:text-amber-200 transition">
+                <div className="vtt-serif text-sm font-normal text-[#f8eaca] group-hover:text-[#ffdf8d] transition-colors">
                   {p.name}
                 </div>
-                <div className="mt-0.5 text-[11px] text-slate-400 leading-snug">
+                <div className="mt-0.5 text-xs text-[#b5a795] leading-snug">
                   {p.description}
                 </div>
               </div>

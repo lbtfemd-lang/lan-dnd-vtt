@@ -4,6 +4,7 @@ import {
   Dices,
   Eye,
   EyeOff,
+  Loader2,
   Play,
   Plus,
   Skull,
@@ -11,12 +12,20 @@ import {
   Trash2,
 } from "lucide-react";
 import { useVttStore } from "../store";
+import {
+  canControlToken,
+  formatTokenHp,
+  getVisibleEncounterState,
+  isEffectiveDm,
+} from "../lib/tactical";
 
 export function EncounterPanel() {
   const {
     me,
+    viewAsPlayer,
     tokens,
     encounter,
+    pendingActions,
     startEncounter,
     endEncounter,
     nextTurn,
@@ -24,16 +33,20 @@ export function EncounterPanel() {
     upsertEncounterEntry,
     removeEncounterEntry,
     rollAllInitiative,
-    setSelectedTokenId,
+    setActiveHeroTokenId,
+    setInspectedEntity,
+    setTargetTokenId,
     focusLocalCamera,
   } = useVttStore();
 
-  const isDm = me?.role === "dm";
-  const entries = encounter?.entries ?? [];
-  const activeEntry = encounter?.active ? entries[encounter.turnIndex] : null;
+  const isDm = isEffectiveDm(me, viewAsPlayer);
+  const rawEntries = encounter?.entries ?? [];
+  const entries = isDm ? rawEntries : rawEntries.filter((e) => !e.hidden);
+  const encounterView = getVisibleEncounterState(encounter);
+  const turnPending = Boolean(pendingActions["turn"]);
 
   const handleAddAllTokens = async () => {
-    const existingTokenIds = new Set(entries.map((e) => e.tokenId).filter(Boolean));
+    const existingTokenIds = new Set(rawEntries.map((e) => e.tokenId).filter(Boolean));
     for (const t of tokens) {
       if (t.layer !== "tokens" || existingTokenIds.has(t.id)) continue;
       await upsertEncounterEntry({
@@ -52,33 +65,45 @@ export function EncounterPanel() {
 
   const handleSelectEntry = (tokenId: string | null) => {
     if (!tokenId) return;
-    setSelectedTokenId(tokenId);
-    const tok = tokens.find((t) => t.id === tokenId);
-    if (tok) focusLocalCamera(tok.x, tok.y);
+    const tok = tokens.find((t) => t.id === tokenId && (isDm || !t.hidden));
+    if (!tok) return;
+    if (canControlToken(tok, me, viewAsPlayer)) {
+      setActiveHeroTokenId(tok.id);
+      setInspectedEntity({ kind: "token", id: tok.id });
+    } else {
+      setInspectedEntity({ kind: "token", id: tok.id });
+      setTargetTokenId(tok.id);
+    }
+    focusLocalCamera(tok.x, tok.y);
   };
 
   return (
     <div className="flex h-full flex-col">
       {/* Header / Round controls */}
-      <div className="border-b border-slate-800 p-3 space-y-2.5">
+      <div className="border-b border-[#a88955]/25 p-3 space-y-2.5">
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-xs font-semibold text-slate-200">
-              {encounter?.active ? `Раунд ${encounter.round}` : "Бой не активен"}
+            <div className="vtt-serif text-sm font-normal text-[#ffdf8d] tabular-nums">
+              {encounterView.active ? `Раунд ${encounter?.round ?? 1}` : "Бой не активен"}
             </div>
-            {activeEntry && (
-              <div className="text-[11px] text-amber-300 truncate max-w-44">
-                Ход: {activeEntry.name}
+            {encounterView.active && encounterView.isHiddenTurn && (
+              <div className="text-[11px] text-[#b5a795]">
+                Скрытый ход · действует неизвестный участник
+              </div>
+            )}
+            {encounterView.active && !encounterView.isHiddenTurn && encounterView.activeEntry && (
+              <div className="text-[11px] text-[#e6c48b] truncate max-w-44">
+                Ход: {encounterView.activeEntry.name}
               </div>
             )}
           </div>
           {isDm && (
             <div className="flex gap-1">
-              {!encounter?.active ? (
+              {!encounterView.active ? (
                 <button
                   type="button"
                   onClick={() => void startEncounter()}
-                  className="flex items-center gap-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/30"
+                  className="flex items-center gap-1 rounded-md bg-[#13261d] border border-[#6bd597]/40 px-2.5 py-1 text-xs font-medium text-[#8be0ad] hover:border-[#6bd597]/70 transition-colors"
                 >
                   <Play className="h-3 w-3" />
                   Начать
@@ -87,7 +112,7 @@ export function EncounterPanel() {
                 <button
                   type="button"
                   onClick={() => void endEncounter()}
-                  className="flex items-center gap-1 rounded-lg bg-red-500/15 border border-red-500/30 px-2.5 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/25"
+                  className="flex items-center gap-1 rounded-md bg-[#2a1419] border border-[#e44451]/35 px-2.5 py-1 text-xs font-medium text-[#f2a0a8] hover:border-[#e44451]/60 transition-colors"
                 >
                   <Square className="h-3 w-3" />
                   Стоп
@@ -102,8 +127,8 @@ export function EncounterPanel() {
             <button
               type="button"
               onClick={() => void prevTurn()}
-              disabled={!encounter?.active || entries.length === 0}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              disabled={!encounterView.active || rawEntries.length === 0 || turnPending}
+              className="flex h-8 w-8 items-center justify-center rounded-md border border-[#a88955]/30 bg-[#16141a] text-[#dcd2c0] hover:border-[#d6b77f]/60 hover:text-[#ffdf8d] disabled:opacity-40 transition-colors"
               title="Предыдущий ход"
             >
               <ChevronLeft className="h-4 w-4" />
@@ -111,10 +136,11 @@ export function EncounterPanel() {
             <button
               type="button"
               onClick={() => void nextTurn()}
-              disabled={!encounter?.active || entries.length === 0}
-              className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-amber-500 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-40"
+              disabled={!encounterView.active || rawEntries.length === 0 || turnPending}
+              className="flex flex-1 items-center justify-center gap-1 rounded-md border border-[#d6b77f] bg-gradient-to-b from-[#452a18] to-[#131117] text-xs font-semibold text-[#ffdf8d] shadow-[inset_0_1px_0_rgba(255,223,141,0.18)] hover:brightness-115 disabled:opacity-40 transition-[filter]"
               title="Следующий ход (Shift+Space)"
             >
+              {turnPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Следующий ход
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -126,18 +152,18 @@ export function EncounterPanel() {
             <button
               type="button"
               onClick={() => void handleAddAllTokens()}
-              className="flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+              className="flex items-center justify-center gap-1 rounded-md border border-[#a88955]/30 bg-[#16141a] py-1.5 text-[11px] font-medium text-[#f8eaca] hover:border-[#d6b77f]/60 transition-colors"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3 w-3 text-[#d6b77f]" />
               Все токены
             </button>
             <button
               type="button"
               onClick={() => void rollAllInitiative()}
-              disabled={entries.length === 0}
-              className="flex items-center justify-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 py-1 text-[11px] text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              disabled={rawEntries.length === 0}
+              className="flex items-center justify-center gap-1 rounded-md border border-[#a88955]/30 bg-[#16141a] py-1.5 text-[11px] font-medium text-[#f8eaca] hover:border-[#d6b77f]/60 disabled:opacity-40 transition-colors"
             >
-              <Dices className="h-3 w-3" />
+              <Dices className="h-3 w-3 text-[#d6b77f]" />
               Бросить всем
             </button>
           </div>
@@ -147,26 +173,34 @@ export function EncounterPanel() {
       {/* Entry list */}
       <div className="flex-1 overflow-y-auto p-3 space-y-1.5">
         {entries.length === 0 && (
-          <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+          <div className="rounded-lg border border-dashed border-[#a88955]/30 p-4 text-center text-xs text-[#b5a795]">
             {isDm
               ? "Добавь токены кнопкой «Все токены» или через инспектор токена."
               : "Список инициативы пока пуст."}
           </div>
         )}
 
-        {entries.map((entry, idx) => {
-          const isTurn = Boolean(encounter?.active && encounter.turnIndex === idx);
-          const tok = entry.tokenId ? tokens.find((t) => t.id === entry.tokenId) : undefined;
+        {entries.map((entry) => {
+          const isTurn = Boolean(
+            encounterView.active &&
+              !encounterView.isHiddenTurn &&
+              encounterView.activeEntry?.id === entry.id
+          );
+          const tok = entry.tokenId
+            ? tokens.find((t) => t.id === entry.tokenId && (isDm || !t.hidden))
+            : undefined;
+          const hpInfo = tok ? formatTokenHp(tok) : null;
+
           return (
             <div
               key={entry.id}
               onClick={() => handleSelectEntry(entry.tokenId)}
-              className={`flex items-center gap-2 rounded-xl border p-2 transition cursor-pointer ${
+              className={`flex items-center gap-2 rounded-lg border p-2 transition-colors cursor-pointer ${
                 isTurn
-                  ? "border-amber-400 bg-amber-500/15 shadow-sm"
+                  ? "border-[#d6b77f] bg-[#221c15]"
                   : entry.defeated
-                  ? "border-slate-800 bg-slate-950/40 opacity-50"
-                  : "border-slate-800 bg-slate-950/70 hover:border-slate-700"
+                  ? "border-[#a88955]/15 bg-[#121015] opacity-50"
+                  : "border-[#a88955]/25 bg-[#16141a] hover:border-[#a88955]/55"
               }`}
             >
               {isDm ? (
@@ -181,25 +215,36 @@ export function EncounterPanel() {
                       initiative: Number.isNaN(val) ? 0 : val,
                     });
                   }}
-                  className="w-11 shrink-0 rounded-lg border border-amber-400/25 bg-black/40 px-1.5 py-1.5 text-center font-mono text-sm font-bold text-amber-200 transition focus:border-amber-400 focus:outline-none focus:ring-1 focus:ring-amber-400/40"
+                  className="w-11 shrink-0 rounded-md border border-[#a88955]/30 bg-[#131117] px-1.5 py-1.5 text-center font-mono tabular-nums text-sm font-semibold text-[#ffdf8d] focus:border-[#d6b77f] focus:outline-none"
                 />
               ) : (
-                <div className="w-10 shrink-0 rounded-lg border border-white/10 bg-black/40 py-1.5 text-center font-mono text-sm font-bold text-amber-200">
+                <div className="w-10 shrink-0 rounded-md border border-[#a88955]/25 bg-[#131117] py-1.5 text-center font-mono tabular-nums text-sm font-semibold text-[#ffdf8d]">
                   {entry.initiative}
                 </div>
               )}
 
               <div className="min-w-0 flex-1">
                 <div
-                  className={`truncate text-xs font-semibold ${
-                    entry.defeated ? "line-through text-slate-500" : isTurn ? "text-amber-200" : "text-slate-100"
+                  className={`flex items-center gap-1.5 truncate text-xs font-semibold ${
+                    entry.defeated
+                      ? "line-through text-slate-500"
+                      : isTurn
+                      ? "text-[#ffdf8d]"
+                      : "text-[#f8eaca]"
                   }`}
                 >
-                  {entry.hidden ? `👁 ${entry.name}` : entry.name}
+                  {entry.hidden && (
+                    <EyeOff className="h-3.5 w-3.5 shrink-0 text-[#e6c48b]" aria-label="Скрытый участник" />
+                  )}
+                  <span className="truncate">{entry.name}</span>
                 </div>
-                {tok && tok.hpCurrent !== null && tok.hpMax !== null && (
-                  <div className="text-[10px] font-mono text-slate-400">
-                    HP {tok.hpCurrent}/{tok.hpMax}
+                {hpInfo && (
+                  <div
+                    className={`text-[11px] font-mono tabular-nums ${
+                      hpInfo.exact ? "text-[#6bd597]" : "text-[#e6c48b]/85"
+                    }`}
+                  >
+                    {hpInfo.text}
                   </div>
                 )}
               </div>

@@ -12,6 +12,9 @@
     "dev:server": "pnpm --filter @vtt/server dev",
     "dev:client": "pnpm --filter @vtt/client dev",
     "build": "pnpm --filter @vtt/shared build && pnpm --filter @vtt/server build && pnpm --filter @vtt/client build",
+    "check:ui": "pnpm --filter @vtt/client build",
+    "typecheck:ui": "pnpm --filter @vtt/client typecheck",
+    "test:ui": "node scripts/verify-ui.mjs",
     "typecheck": "pnpm -r typecheck",
     "start": "pnpm --filter @vtt/server start",
     "clean": "pnpm -r clean"

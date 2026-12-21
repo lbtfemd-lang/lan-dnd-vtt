@@ -33,6 +33,8 @@ import {
   type SkillProfLevel,
 } from "@vtt/shared";
 import { useVttStore } from "../store";
+import { isEffectiveDm } from "../lib/tactical";
+import { useModalFocus } from "../lib/useModalFocus";
 import { InventoryTab } from "./InventoryTab";
 
 type SheetTab = "main" | "actions" | "features" | "spells" | "inventory";
@@ -58,11 +60,14 @@ function normalizeStats(raw: unknown): ActorStats {
 export function CharacterSheetModal() {
   const {
     me,
+    viewAsPlayer,
     users,
     actors,
     tokens,
-    selectedTokenId,
+    targetTokenId,
     openActorId,
+    openSheetTab,
+    pendingActions,
     setOpenActorId,
     updateActor,
     rollDice,
@@ -72,12 +77,23 @@ export function CharacterSheetModal() {
     showToast,
   } = useVttStore();
 
+  const dialogRef = useModalFocus(Boolean(openActorId), () => setOpenActorId(null));
+  const effectiveDm = isEffectiveDm(me, viewAsPlayer);
   const actor = actors.find((a) => a.id === openActorId) ?? null;
-  const targetToken = tokens.find((t) => t.id === selectedTokenId) ?? null;
+  const targetToken =
+    targetTokenId
+      ? tokens.find((t) => t.id === targetTokenId && (effectiveDm || !t.hidden)) ?? null
+      : null;
   const [tab, setTab] = useState<SheetTab>("main");
   const [atkMode, setAtkMode] = useState<"normal" | "adv" | "dis">("normal");
   const [draftName, setDraftName] = useState("");
   const [draftStats, setDraftStats] = useState<ActorStats | null>(null);
+
+  useEffect(() => {
+    if (actor) {
+      setTab(openSheetTab);
+    }
+  }, [actor?.id, openSheetTab]);
 
   useEffect(() => {
     if (actor) {
@@ -90,8 +106,9 @@ export function CharacterSheetModal() {
 
   if (!actor || !draftStats) return null;
 
-  const isDm = me?.role === "dm";
+  const isDm = effectiveDm;
   const canEdit = isDm || (!actor.isTemplate && actor.ownerUserId === me?.id);
+  const attackPending = Boolean(pendingActions["attack"]);
 
   const commit = (nextStats: ActorStats, nextName = draftName) => {
     setDraftStats(nextStats);
@@ -163,21 +180,39 @@ export function CharacterSheetModal() {
   const passivePerception = 10 + skillModifier(draftStats, "perception");
   const hpRatio = Math.max(0, Math.min(100, (draftStats.hp.current / Math.max(1, draftStats.hp.max)) * 100));
 
+  const linkedToken = tokens.find((t) => t.actorId === actor.id) ?? null;
+  const portraitUrl = linkedToken?.imageUrl ?? actor.defaultTokenUrl;
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3"
       onClick={() => setOpenActorId(null)}
     >
       <div
-        className="vtt-glass vtt-pop flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Лист персонажа: ${draftName}`}
+        tabIndex={-1}
+        className="vtt-metal vtt-pop flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Elegant Header */}
-        <div className="relative border-b border-white/10 bg-gradient-to-r from-[#1a1610] via-[#12141c] to-[#101219] px-5 py-4">
+        {/* Brass & Blackened Metal Header */}
+        <div className="relative border-b border-[#a88955]/45 bg-gradient-to-b from-[#2b2524] to-[#17161c] px-5 py-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex items-center gap-3.5 min-w-0 flex-1">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-amber-400/40 bg-amber-500/15 text-xl font-black text-amber-200 shadow-inner">
-                {draftName.slice(0, 2).toUpperCase() || "?"}
+            <div className="flex items-center gap-4 min-w-0 flex-1">
+              <div className="vtt-brass-card relative h-16 w-14 shrink-0 overflow-hidden flex items-center justify-center">
+                {portraitUrl ? (
+                  <img
+                    src={portraitUrl}
+                    alt={draftName}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="vtt-serif text-xl font-bold text-[#ffdf8d]">
+                    {draftName.slice(0, 2).toUpperCase() || "?"}
+                  </span>
+                )}
               </div>
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2">
@@ -187,16 +222,16 @@ export function CharacterSheetModal() {
                     disabled={!canEdit}
                     onChange={(e) => setDraftName(e.target.value)}
                     onBlur={() => commit(draftStats, draftName)}
-                    className="min-w-0 flex-1 bg-transparent text-xl font-bold tracking-tight text-slate-50 focus:outline-none"
+                    className="vtt-serif min-w-0 flex-1 bg-transparent text-2xl font-normal tracking-tight text-[#f8eaca] focus:outline-none"
                   />
                   {canEdit && !actor.isTemplate && (
                     <button
                       type="button"
                       onClick={() => commit({ ...draftStats, inspiration: !draftStats.inspiration })}
-                      className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                      className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
                         draftStats.inspiration
-                          ? "border-amber-400 bg-amber-500/25 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.3)]"
-                          : "border-white/10 bg-white/5 text-slate-400 hover:text-amber-200"
+                          ? "border-[#d6b77f] bg-[#2c2317] text-[#ffdf8d]"
+                          : "border-white/10 bg-white/5 text-[#b5a795] hover:text-[#e6c48b]"
                       }`}
                       title="Вдохновение (Inspiration)"
                     >
@@ -316,10 +351,10 @@ export function CharacterSheetModal() {
           </div>
 
           {/* Stat Strip */}
-          <div className="mt-3.5 grid grid-cols-3 sm:grid-cols-7 gap-2">
-            <div className="rounded-xl border border-amber-400/25 bg-black/30 p-2 text-center">
-              <div className="flex items-center justify-center gap-1 text-[10px] uppercase text-slate-400">
-                <Shield className="h-3 w-3 text-amber-400" />
+          <div className="mt-3.5 grid grid-cols-3 sm:grid-cols-7 gap-2 tabular-nums">
+            <div className="rounded-lg border border-[#a88955]/30 bg-[#141218] p-2 text-center">
+              <div className="flex items-center justify-center gap-1 text-xs font-medium text-[#b5a795]">
+                <Shield className="h-3.5 w-3.5 text-[#d6b77f]" />
                 КД ({totalAc})
               </div>
               <div className="flex items-center justify-center gap-1">
@@ -328,7 +363,7 @@ export function CharacterSheetModal() {
                   disabled={!canEdit}
                   value={draftStats.ac}
                   onChange={(e) => commit({ ...draftStats, ac: Number.parseInt(e.target.value, 10) || 0 })}
-                  className="w-10 bg-transparent text-right text-lg font-black text-slate-50 focus:outline-none"
+                  className="w-10 bg-transparent text-right text-lg font-semibold text-[#f8eaca] focus:outline-none"
                 />
                 <input
                   type="number"
@@ -336,7 +371,7 @@ export function CharacterSheetModal() {
                   value={draftStats.acBonus}
                   title="Бонус КД (предметы/эффекты)"
                   onChange={(e) => commit({ ...draftStats, acBonus: Number.parseInt(e.target.value, 10) || 0 })}
-                  className="w-8 rounded bg-white/5 text-center text-[11px] font-mono text-amber-300 focus:outline-none"
+                  className="w-8 rounded bg-white/5 text-center text-xs font-mono text-[#e6c48b] focus:outline-none"
                 />
               </div>
             </div>
@@ -344,28 +379,28 @@ export function CharacterSheetModal() {
             <button
               type="button"
               onClick={() => quickRoll(rollFormula(initMod), "Инициатива")}
-              className="rounded-xl border border-white/10 bg-black/30 p-2 text-center hover:border-amber-400/50 transition"
+              className="rounded-lg border border-white/10 bg-[#141218] p-2 text-center hover:border-[#d6b77f]/50 transition-colors"
             >
-              <div className="flex items-center justify-center gap-1 text-[10px] uppercase text-slate-400">
-                <Dices className="h-3 w-3 text-amber-400" />
+              <div className="flex items-center justify-center gap-1 text-xs font-medium text-[#b5a795]">
+                <Dices className="h-3.5 w-3.5 text-[#d6b77f]" />
                 Иниц.
               </div>
-              <div className="text-lg font-black text-slate-50">{formatSigned(initMod)}</div>
+              <div className="text-lg font-semibold text-[#f8eaca]">{formatSigned(initMod)}</div>
             </button>
 
-            <div className="rounded-xl border border-white/10 bg-black/30 p-2 text-center">
-              <div className="text-[10px] uppercase text-slate-400">Скорость</div>
+            <div className="rounded-lg border border-white/10 bg-[#141218] p-2 text-center">
+              <div className="text-xs font-medium text-[#b5a795]">Скорость</div>
               <input
                 type="number"
                 disabled={!canEdit}
                 value={draftStats.speed}
                 onChange={(e) => commit({ ...draftStats, speed: Number.parseInt(e.target.value, 10) || 0 })}
-                className="w-full bg-transparent text-center text-lg font-black text-slate-50 focus:outline-none"
+                className="w-full bg-transparent text-center text-lg font-semibold text-[#f8eaca] focus:outline-none"
               />
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-black/30 p-2 text-center">
-              <div className="text-[10px] uppercase text-slate-400">БМ (Prof)</div>
+            <div className="rounded-lg border border-white/10 bg-[#141218] p-2 text-center">
+              <div className="text-xs font-medium text-[#b5a795]">БМ (Prof)</div>
               <input
                 type="number"
                 disabled={!canEdit}
@@ -373,21 +408,21 @@ export function CharacterSheetModal() {
                 onChange={(e) =>
                   commit({ ...draftStats, proficiencyBonus: Number.parseInt(e.target.value, 10) || 0 })
                 }
-                className="w-full bg-transparent text-center text-lg font-black text-amber-300 focus:outline-none"
+                className="w-full bg-transparent text-center text-lg font-semibold text-[#e6c48b] focus:outline-none"
               />
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-black/30 p-2 text-center">
-              <div className="flex items-center justify-center gap-1 text-[10px] uppercase text-slate-400">
-                <Eye className="h-3 w-3 text-slate-400" />
+            <div className="rounded-lg border border-white/10 bg-[#141218] p-2 text-center">
+              <div className="flex items-center justify-center gap-1 text-xs font-medium text-[#b5a795]">
+                <Eye className="h-3.5 w-3.5 text-[#b5a795]" />
                 Пасс. вним.
               </div>
-              <div className="text-lg font-black text-slate-100">{passivePerception}</div>
+              <div className="text-lg font-semibold text-[#f8eaca]">{passivePerception}</div>
             </div>
 
-            <div className="col-span-2 sm:col-span-2 rounded-xl border border-emerald-500/25 bg-black/30 p-2 flex flex-col justify-between">
+            <div className="col-span-2 sm:col-span-2 rounded-lg border border-[#6bd597]/25 bg-[#141218] p-2 flex flex-col justify-between">
               <div className="flex items-center justify-between text-xs px-1">
-                <span className="text-[10px] uppercase text-slate-400">Здоровье (HP)</span>
+                <span className="text-xs font-medium text-[#b5a795]">Здоровье (HP)</span>
                 <div className="flex items-center gap-1 font-mono font-bold">
                   <input
                     type="number"
@@ -429,10 +464,10 @@ export function CharacterSheetModal() {
                   />
                 </div>
               </div>
-              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-[#100e13]">
                 <div
-                  className={`h-full transition-all duration-300 ${
-                    hpRatio > 60 ? "bg-emerald-500" : hpRatio > 25 ? "bg-amber-500" : "bg-red-500"
+                  className={`h-full transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    hpRatio > 60 ? "bg-[#6bd597]" : hpRatio > 25 ? "bg-[#d6b77f]" : "bg-[#e44451]"
                   }`}
                   style={{ width: `${hpRatio}%` }}
                 />
@@ -481,15 +516,15 @@ export function CharacterSheetModal() {
                     return (
                       <div
                         key={ab}
-                        className="rounded-2xl border border-white/10 bg-black/30 p-3 text-center hover:border-amber-400/30 transition"
+                        className="rounded-lg border border-white/10 bg-[#141218] p-3 text-center hover:border-[#d6b77f]/40 transition-colors"
                       >
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        <div className="text-xs font-medium text-[#b5a795]">
                           {ABILITY_LABELS[ab].full}
                         </div>
                         <button
                           type="button"
                           onClick={() => quickRoll(rollFormula(mod), `Проверка (${ABILITY_LABELS[ab].full})`)}
-                          className="my-1 w-full rounded-xl py-0.5 text-2xl font-black text-amber-200 hover:bg-amber-500/15 transition"
+                          className="my-1 w-full rounded-lg py-0.5 text-2xl font-semibold tabular-nums text-[#ffdf8d] hover:bg-white/[0.05] transition-colors"
                         >
                           {formatSigned(mod)}
                         </button>
@@ -514,8 +549,8 @@ export function CharacterSheetModal() {
                 </div>
 
                 {/* Saving throws */}
-                <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5 space-y-1.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">
+                <div className="rounded-lg border border-white/10 bg-[#141218] p-3.5 space-y-1.5">
+                  <div className="text-xs font-medium text-[#b5a795] mb-1">
                     Спасброски
                   </div>
                   {ABILITIES.map((ab) => {
@@ -551,9 +586,9 @@ export function CharacterSheetModal() {
                 </div>
 
                 {/* Hit dice & Death saves */}
-                <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5 space-y-3 text-xs">
+                <div className="rounded-lg border border-white/10 bg-[#141218] p-3.5 space-y-3 text-xs">
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                    <div className="text-xs font-medium text-[#b5a795] mb-1.5">
                       Кости хитов
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -595,7 +630,7 @@ export function CharacterSheetModal() {
                   </div>
 
                   <div className="space-y-1.5 border-t border-white/10 pt-2.5">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    <div className="text-xs font-medium text-[#b5a795]">
                       Спасброски от смерти
                     </div>
                     <div className="flex items-center justify-between">
@@ -656,8 +691,8 @@ export function CharacterSheetModal() {
 
               {/* Right: 18 Skills + Languages & Alignment */}
               <div className="lg:col-span-2 space-y-4">
-                <div className="rounded-2xl border border-white/10 bg-black/30 p-4">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-3">
+                <div className="rounded-lg border border-white/10 bg-[#141218] p-4">
+                  <div className="text-xs font-medium text-[#b5a795] mb-3">
                     Навыки D&amp;D 5e (клик по точке: нет → владение → компетентность)
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-1">
@@ -801,7 +836,7 @@ export function CharacterSheetModal() {
                             attackBonus: 4,
                             damageFormula: "1d6+2",
                             damageType: "колющий",
-                            range: "5 фт.",
+                            range: "5 см",
                             description: "",
                           },
                         ],
@@ -918,10 +953,12 @@ export function CharacterSheetModal() {
                         {act.attackBonus !== null && targetToken && canEdit && (
                           <button
                             type="button"
+                            disabled={attackPending}
                             onClick={() => void attackTarget(actor.id, act.id, targetToken.id, atkMode)}
-                            className="flex items-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-500/30"
+                            className="flex items-center gap-1.5 rounded-lg border border-[#d6b77f]/55 bg-[#2a2117] px-3 py-1 text-xs font-semibold text-[#ffdf8d] hover:border-[#ffdf8d] disabled:opacity-45"
                           >
-                            ⚔ Атаковать {targetToken.name}
+                            <Swords className="h-3.5 w-3.5 shrink-0" />
+                            <span>{attackPending ? "Ожидание..." : `Атаковать ${targetToken.name}`}</span>
                           </button>
                         )}
                         {act.damageFormula.trim() && (
@@ -1002,7 +1039,7 @@ export function CharacterSheetModal() {
               {/* Class / Racial Features List */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  <span className="text-xs font-medium text-[#b5a795]">
                     Способности, черты и умения
                   </span>
                   {canEdit && (
@@ -1159,8 +1196,8 @@ export function CharacterSheetModal() {
                 {Array.from({ length: 9 }, (_, i) => String(i + 1)).map((lvl) => {
                   const slot = draftStats.spellSlots[lvl] ?? { current: 0, max: 0 };
                   return (
-                    <div key={lvl} className="rounded-2xl border border-white/10 bg-black/30 p-2.5 text-center space-y-1.5">
-                      <div className="text-[10px] font-semibold uppercase text-slate-400">{lvl} круг</div>
+                    <div key={lvl} className="rounded-lg border border-white/10 bg-[#141218] p-2.5 text-center space-y-1.5 tabular-nums">
+                      <div className="text-xs font-medium text-[#b5a795]">{lvl} круг</div>
                       <div className="flex items-center justify-center gap-0.5 text-xs font-mono">
                         <input
                           type="number"
@@ -1214,10 +1251,10 @@ export function CharacterSheetModal() {
                                     },
                                   })
                                 }
-                                className={`h-3 w-3 rounded-full border transition ${
+                                className={`h-3 w-3 rounded-full border transition-colors ${
                                   active
-                                    ? "border-sky-300 bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.5)]"
-                                    : "border-slate-600 bg-slate-900"
+                                    ? "border-[#7eb8d6] bg-[#7eb8d6]"
+                                    : "border-[#4b3e33] bg-[#131117]"
                                 }`}
                               />
                             );
@@ -1230,7 +1267,7 @@ export function CharacterSheetModal() {
               </div>
 
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                <div className="text-xs font-medium text-[#b5a795] mb-1.5">
                   Книга заклинаний и заметки по магии
                 </div>
                 <textarea

@@ -64,9 +64,9 @@ export function AudioPanel() {
       </div>
 
       {/* Ambient track */}
-      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 space-y-2.5">
-        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-          <Music className="h-3 w-3" />
+      <div className="rounded-lg border border-[#a88955]/25 bg-[#16141a] p-3 space-y-2.5">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-[#b5a795]">
+          <Music className="h-3.5 w-3.5" />
           Фоновый эмбиент
         </div>
 
@@ -135,7 +135,7 @@ export function AudioPanel() {
 
       {/* One-shot SFX */}
       <div className="space-y-2">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="text-xs font-medium text-[#b5a795]">
           Звуковые эффекты (SFX)
         </div>
 

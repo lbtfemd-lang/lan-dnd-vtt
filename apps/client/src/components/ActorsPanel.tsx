@@ -2,10 +2,12 @@ import { useRef } from "react";
 import { Copy, FileDown, FileUp, MapPin, Plus, Shield, Skull, Trash2, User } from "lucide-react";
 import { ActorKindSchema, ActorStatsSchema, type Actor } from "@vtt/shared";
 import { useVttStore } from "../store";
+import { isEffectiveDm } from "../lib/tactical";
 
 export function ActorsPanel() {
   const {
     me,
+    viewAsPlayer,
     actors,
     activeScene,
     createActor,
@@ -17,11 +19,12 @@ export function ActorsPanel() {
   } = useVttStore();
 
   const importRef = useRef<HTMLInputElement | null>(null);
-  const isDm = me?.role === "dm";
+  const isDm = isEffectiveDm(me, viewAsPlayer);
+  const visibleActors = isDm ? actors : actors.filter((a) => a.visibility !== "hidden");
 
-  const pcs = actors.filter((a) => a.kind === "pc" && !a.isTemplate);
-  const npcs = actors.filter((a) => a.kind !== "pc" && !a.isTemplate);
-  const templates = actors.filter((a) => a.isTemplate);
+  const pcs = visibleActors.filter((a) => a.kind === "pc" && !a.isTemplate);
+  const npcs = visibleActors.filter((a) => a.kind !== "pc" && !a.isTemplate);
+  const templates = isDm ? visibleActors.filter((a) => a.isTemplate) : [];
 
   const handleCreate = async (kind: "pc" | "monster", isTemplate = false) => {
     const name = kind === "pc" ? "Новый герой" : isTemplate ? "Шаблон монстра" : "Новый NPC";
@@ -75,7 +78,7 @@ export function ActorsPanel() {
     if (list.length === 0) return null;
     return (
       <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-[#b5a795]">
           {icon}
           {title} ({list.length})
         </div>
@@ -84,7 +87,7 @@ export function ActorsPanel() {
             <div
               key={a.id}
               onClick={() => setOpenActorId(a.id)}
-              className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 cursor-pointer hover:border-amber-500/50 transition space-y-1.5"
+              className="rounded-lg border border-[#a88955]/25 bg-[#16141a] p-2.5 cursor-pointer hover:border-[#d6b77f]/60 transition-colors space-y-1.5"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">

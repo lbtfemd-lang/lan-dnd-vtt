@@ -12,6 +12,17 @@ import {
 import { useVttStore } from "../store";
 import { generatePresetMapCanvas, inferPresetFromSceneName } from "../lib/starterMap";
 import { loadImageTexture } from "../lib/textures";
+import {
+  canControlToken,
+  canSeeFromToken,
+  describeDoorInteraction,
+  describeObjectApproach,
+  formatUnitLabel,
+  getVisibleEncounterState,
+  isEffectiveDm,
+  measureDistanceBetweenPoints,
+} from "../lib/tactical";
+import type { DemoWorldObject } from "../demo/showcaseData";
 import { computeVisibilityPolygon } from "../lib/visibility";
 import { drawWallsLayer } from "../lib/wallRenderer";
 
@@ -33,6 +44,71 @@ function snapToGridCorner(x: number, y: number, gridSize: number, offsetX = 0, o
     x: offsetX + Math.round((x - offsetX) / gridSize) * gridSize,
     y: offsetY + Math.round((y - offsetY) / gridSize) * gridSize,
   };
+}
+
+function drawDashedLine(
+  g: Graphics,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color: number,
+  width = 2.5,
+  alpha = 0.9,
+  dashLen = 10,
+  gapLen = 7
+) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 2) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  let pos = 0;
+  while (pos < len) {
+    const end = Math.min(len, pos + dashLen);
+    g.moveTo(x1 + ux * pos, y1 + uy * pos)
+      .lineTo(x1 + ux * end, y1 + uy * end)
+      .stroke({ color, width, alpha, cap: "round" });
+    pos += dashLen + gapLen;
+  }
+}
+
+function drawDashedCircle(
+  g: Graphics,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: number,
+  width = 2.5,
+  alpha = 0.9,
+  segments = 14
+) {
+  const step = (Math.PI * 2) / segments;
+  for (let i = 0; i < segments; i++) {
+    const a1 = i * step;
+    const a2 = a1 + step * 0.56;
+    g.moveTo(cx + Math.cos(a1) * radius, cy + Math.sin(a1) * radius)
+      .arc(cx, cy, radius, a1, a2)
+      .stroke({ color, width, alpha });
+  }
+}
+
+function drawTargetBrackets(g: Graphics, radius: number, color = 0xffe09c) {
+  const pad = radius + 8;
+  const arm = Math.max(8, radius * 0.34);
+  const corners: [number, number, number, number][] = [
+    [-pad, -pad, 1, 1],
+    [pad, -pad, -1, 1],
+    [-pad, pad, 1, -1],
+    [pad, pad, -1, -1],
+  ];
+  for (const [cx, cy, sx, sy] of corners) {
+    g.moveTo(cx, cy + sy * arm)
+      .lineTo(cx, cy)
+      .lineTo(cx + sx * arm, cy)
+      .stroke({ color, width: 3, alpha: 0.95, cap: "round", join: "round" });
+  }
 }
 
 function drawShape(
@@ -64,23 +140,17 @@ function drawShape(
     const len = Math.hypot(x2 - x1, y2 - y1);
     if (len < 4) return;
     const angle = Math.atan2(y2 - y1, x2 - x1);
-    const halfSpread = 0.4636; // ~53.1° standard D&D 5e cone (width = length)
-    g.poly([
+    const halfSpread = 0.4636;
+    const pts = [
       x1,
       y1,
       x1 + Math.cos(angle - halfSpread) * len,
       y1 + Math.sin(angle - halfSpread) * len,
       x1 + Math.cos(angle + halfSpread) * len,
       y1 + Math.sin(angle + halfSpread) * len,
-    ]).fill({ color, alpha: fillAlpha });
-    g.poly([
-      x1,
-      y1,
-      x1 + Math.cos(angle - halfSpread) * len,
-      y1 + Math.sin(angle - halfSpread) * len,
-      x1 + Math.cos(angle + halfSpread) * len,
-      y1 + Math.sin(angle + halfSpread) * len,
-    ]).stroke({ color, width: 2.5, alpha: 0.9 });
+    ];
+    g.poly(pts).fill({ color, alpha: fillAlpha });
+    g.poly(pts).stroke({ color, width: 2.5, alpha: 0.9 });
   } else if (kind === "line") {
     const x1 = Number(data.x1 ?? 0);
     const y1 = Number(data.y1 ?? 0);
@@ -107,17 +177,67 @@ function drawShape(
   }
 }
 
+function addContrastPillText(
+  parent: Container,
+  label: string,
+  x: number,
+  y: number,
+  fill: number,
+  fontSize = 11,
+  borderColor = 0x334155
+) {
+  const txt = new Text({
+    text: label,
+    style: {
+      fontSize,
+      fontWeight: "bold",
+      fill,
+    },
+  });
+  txt.anchor.set(0.5);
+  const padX = 6;
+  const padY = 3;
+  const w = txt.width + padX * 2;
+  const h = txt.height + padY * 2;
+  const pill = new Graphics();
+  pill.roundRect(-w / 2, -h / 2, w, h, 6).fill({ color: 0x06090f, alpha: 0.88 });
+  pill.roundRect(-w / 2, -h / 2, w, h, 6).stroke({ color: borderColor, width: 1, alpha: 0.7 });
+  const wrap = new Container();
+  wrap.position.set(x, y);
+  wrap.addChild(pill, txt);
+  parent.addChild(wrap);
+  return wrap;
+}
+
+function computeAutoFitView(rect: { width: number; height: number }, scene: { name: string; backgroundUrl: string | null; width: number; height: number }, fallbackW = 1200, fallbackH = 640, fallbackCenterX = 660, fallbackCenterY = 320) {
+  const isOutpost = scene.name.toLowerCase().includes("застав");
+  const focusW = scene.backgroundUrl ? scene.width : isOutpost ? 1200 : fallbackW;
+  const focusH = scene.backgroundUrl ? scene.height : isOutpost ? 640 : fallbackH;
+  const maxAutoScale = rect.width >= 1200 ? 1.28 : 1.05;
+  const scale = Math.max(0.45, Math.min(maxAutoScale, Math.min(rect.width / focusW, rect.height / focusH) * 0.92));
+  const centerX = scene.backgroundUrl ? scene.width / 2 : isOutpost ? 660 : fallbackCenterX;
+  const centerY = scene.backgroundUrl ? scene.height / 2 : isOutpost ? 320 : fallbackCenterY;
+  return {
+    scale,
+    x: rect.width / 2 - centerX * scale,
+    y: rect.height / 2 - centerY * scale,
+  };
+}
+
 export function VttCanvas() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const exploredCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const exploredSceneRef = useRef<string | null>(null);
+  const lastSizeRef = useRef<{ width: number; height: number } | null>(null);
 
   const appRef = useRef<Application | null>(null);
   const worldRef = useRef<Container | null>(null);
   const bgLayerRef = useRef<Container | null>(null);
   const gridLayerRef = useRef<Graphics | null>(null);
   const hoverLayerRef = useRef<Graphics | null>(null);
+  const guideLayerRef = useRef<Container | null>(null);
+  const guideGfxRef = useRef<Graphics | null>(null);
   const drawingLayerRef = useRef<Graphics | null>(null);
   const tokenLayerRef = useRef<Container | null>(null);
   const wallLayerRef = useRef<Graphics | null>(null);
@@ -128,21 +248,33 @@ export function VttCanvas() {
   const weatherLayerRef = useRef<Graphics | null>(null);
   const cameraInitializedForSceneRef = useRef<string | null>(null);
   const [canvasReady, setCanvasReady] = useState(false);
+  const [, setCameraTick] = useState(0);
 
+  const me = useVttStore((s) => s.me);
+  const viewAsPlayer = useVttStore((s) => s.viewAsPlayer);
   const activeScene = useVttStore((s) => s.activeScene);
   const tokens = useVttStore((s) => s.tokens);
+  const actors = useVttStore((s) => s.actors);
   const walls = useVttStore((s) => s.walls);
   const drawings = useVttStore((s) => s.drawings);
   const fogStrokes = useVttStore((s) => s.fogStrokes);
   const encounter = useVttStore((s) => s.encounter);
   const previewPositions = useVttStore((s) => s.previewPositions);
-  const selectedTokenId = useVttStore((s) => s.selectedTokenId);
+  const activeHeroTokenId = useVttStore((s) => s.activeHeroTokenId);
+  const targetTokenId = useVttStore((s) => s.targetTokenId);
+  const inspectedEntity = useVttStore((s) => s.inspectedEntity);
   const tool = useVttStore((s) => s.tool);
   const pullRequest = useVttStore((s) => s.pullRequest);
   const recenterNonce = useVttStore((s) => s.recenterNonce);
+  const demoHazards = useVttStore((s) => s.demoHazards);
+  const demoObjects = useVttStore((s) => s.demoObjects);
+  const demoGroupRoute = useVttStore((s) => s.demoGroupRoute);
+  const actionFeedback = useVttStore((s) => s.actionFeedback);
+  const zoomPercent = useVttStore((s) => s.zoomPercent);
 
-  const activeTurnTokenId =
-    encounter?.active ? (encounter.entries[encounter.turnIndex]?.tokenId ?? null) : null;
+  const effectiveDm = isEffectiveDm(me, viewAsPlayer);
+  const encounterView = getVisibleEncounterState(encounter);
+  const activeTurnTokenId = encounterView.activeTokenId;
 
   const getWorldPoint = (clientX: number, clientY: number) => {
     const el = containerRef.current;
@@ -178,7 +310,7 @@ export function VttCanvas() {
     const needsFog = scene.fogEnabled || (scene.lightingEnabled && !scene.globalLight);
     if (!needsFog) return;
 
-    const isDm = state.me?.role === "dm";
+    const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
     const scale = world.scale.x;
 
     // Ensure explored memory canvas exists for this scene
@@ -192,16 +324,12 @@ export function VttCanvas() {
     const memCanvas = exploredCanvasRef.current;
     const memCtx = memCanvas.getContext("2d")!;
 
-    // Compute visibility polygons for light/vision tokens
+    // Compute visibility polygons only for tokens this user owns/sees
     const visPolys: { x: number; y: number; poly: [number, number][]; radiusPx: number }[] = [];
     if (scene.lightingEnabled) {
-      const viewerTokens = state.tokens.filter((t) => {
-        if (t.layer !== "tokens") return false;
-        const hasSight = t.visionRange > 0 || t.darkvisionRange > 0 || t.lightBrightRange > 0 || t.lightDimRange > 0;
-        if (!hasSight) return false;
-        if (isDm) return true;
-        return t.controlledByUserIds.length === 0 || t.controlledByUserIds.includes(state.me?.id ?? "");
-      });
+      const viewerTokens = state.tokens.filter((t) =>
+        canSeeFromToken(t, state.me, state.viewAsPlayer)
+      );
 
       const pxPerUnit = scene.gridSize / scene.cellDistance;
       for (const t of viewerTokens) {
@@ -227,17 +355,14 @@ export function VttCanvas() {
       }
     }
 
-    // Apply camera transform
     ctx.save();
     ctx.translate(world.x, world.y);
     ctx.scale(scale, scale);
 
-    // Base darkness veil covering the scene
-    ctx.fillStyle = isDm ? "rgba(2, 6, 23, 0.42)" : "rgba(2, 6, 23, 0.96)";
+    ctx.fillStyle = effDm ? "rgba(2, 6, 23, 0.42)" : "rgba(2, 6, 23, 0.94)";
     ctx.fillRect(0, 0, scene.width, scene.height);
 
-    // Memory of explored rooms (semi-transparent cut)
-    if (scene.lightingEnabled && !isDm) {
+    if (scene.lightingEnabled && !effDm) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
       ctx.globalAlpha = 0.35;
@@ -245,7 +370,6 @@ export function VttCanvas() {
       ctx.restore();
     }
 
-    // Manual fog strokes (reveal / hide)
     for (const s of state.fogStrokes) {
       if (s.mode === "reveal") {
         ctx.save();
@@ -254,12 +378,11 @@ export function VttCanvas() {
         ctx.fillRect(s.x, s.y, s.width, s.height);
         ctx.restore();
       } else {
-        ctx.fillStyle = isDm ? "rgba(2, 6, 23, 0.55)" : "rgba(2, 6, 23, 0.96)";
+        ctx.fillStyle = effDm ? "rgba(2, 6, 23, 0.55)" : "rgba(2, 6, 23, 0.94)";
         ctx.fillRect(s.x, s.y, s.width, s.height);
       }
     }
 
-    // Dynamic line-of-sight cutouts
     if (visPolys.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = "destination-out";
@@ -292,6 +415,21 @@ export function VttCanvas() {
 
     let isPanning = false;
     let panStart = { x: 0, y: 0, worldX: 0, worldY: 0 };
+    let smartPanCandidate: {
+      pointerId: number;
+      clientX: number;
+      clientY: number;
+      startPt: { x: number; y: number };
+      worldX: number;
+      worldY: number;
+      hitToken: Token | null;
+      hitDoor: Wall | null;
+      hitDemoObject: DemoWorldObject | null;
+      moved: boolean;
+      pingFired: boolean;
+      holdTimer: number | null;
+      holdStartAt: number;
+    } | null = null;
     let rulerStart: { x: number; y: number } | null = null;
     let shapeStart: { x: number; y: number } | null = null;
     let freehandPoints: { x: number; y: number }[] = [];
@@ -306,12 +444,73 @@ export function VttCanvas() {
       lastPreviewAt: number;
     } | null = null;
 
+    const clearSmartCandidate = () => {
+      if (smartPanCandidate?.holdTimer) {
+        window.clearTimeout(smartPanCandidate.holdTimer);
+      }
+      smartPanCandidate = null;
+    };
+
     const clearOverlay = () => {
+      clearSmartCandidate();
       rulerStart = null;
       shapeStart = null;
       freehandPoints = [];
       overlayLayerRef.current?.clear();
       if (rulerTextRef.current) rulerTextRef.current.visible = false;
+    };
+
+    const resolveDoorSelection = (door: Wall, e: PointerEvent) => {
+      const state = useVttStore.getState();
+      const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
+      if (e.shiftKey && effDm) {
+        const nextState = door.doorState === "locked" ? "closed" : "locked";
+        void state.toggleDoor(door.id, nextState);
+        return;
+      }
+      if (
+        state.inspectedEntity?.kind === "door" &&
+        state.inspectedEntity.id === door.id &&
+        e.detail >= 2
+      ) {
+        void state.approachAndToggleDoor(door.id);
+      } else {
+        state.setInspectedEntity({ kind: "door", id: door.id });
+      }
+    };
+
+    const resolveDemoObjectSelection = (obj: DemoWorldObject, e: PointerEvent) => {
+      const state = useVttStore.getState();
+      if (
+        state.inspectedEntity?.kind === "demo_object" &&
+        state.inspectedEntity.id === obj.id &&
+        e.detail >= 2
+      ) {
+        void state.interactDemoObject(obj.id);
+      } else {
+        state.setInspectedEntity({ kind: "demo_object", id: obj.id });
+      }
+    };
+
+    const resolveTokenSelection = (hitToken: Token) => {
+      const state = useVttStore.getState();
+      const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
+      const controllable = canControlToken(hitToken, state.me, state.viewAsPlayer);
+      const linkedActor = hitToken.actorId
+        ? state.actors.find((a) => a.id === hitToken.actorId)
+        : null;
+      const isFriendlyPc = linkedActor?.kind === "pc" || hitToken.controlledByUserIds.length > 0;
+
+      if (controllable && (!effDm || isFriendlyPc)) {
+        state.setActiveHeroTokenId(hitToken.id);
+        state.setInspectedEntity({ kind: "token", id: hitToken.id });
+      } else {
+        state.setInspectedEntity({ kind: "token", id: hitToken.id });
+        if (!isFriendlyPc || effDm) {
+          state.setTargetTokenId(hitToken.id);
+        }
+      }
+      return controllable;
     };
 
     const drawRuler = (to: { x: number; y: number }) => {
@@ -332,16 +531,16 @@ export function VttCanvas() {
 
       const rule = state.campaign?.settings.diagonalRule ?? "5-5-5";
       const dist = measureDistanceUnits(rulerStart, to, scene.gridSize, scene.cellDistance, rule);
-      label.text = `${dist} ${scene.gridUnit}`;
+      label.text = `${dist} ${formatUnitLabel(scene.gridUnit)}`;
       label.position.set((rulerStart.x + to.x) / 2, (rulerStart.y + to.y) / 2 - 18);
       label.visible = true;
     };
 
-    const findDoorAt = (pt: { x: number; y: number }, wallsList: Wall[]) => {
-      const threshold = 16 / (worldRef.current?.scale.x || 1);
+    const findDoorAt = (pt: { x: number; y: number }, wallsList: Wall[], effDm: boolean) => {
+      const threshold = 18 / (worldRef.current?.scale.x || 1);
       return wallsList.find(
         (w) =>
-          (w.kind === "door" || w.kind === "secret_door") &&
+          (w.kind === "door" || (effDm && w.kind === "secret_door")) &&
           distanceToSegment(pt, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }) <= threshold
       );
     };
@@ -354,23 +553,36 @@ export function VttCanvas() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        targetEl instanceof HTMLInputElement ||
+        targetEl instanceof HTMLTextAreaElement ||
+        targetEl instanceof HTMLSelectElement ||
+        targetEl?.isContentEditable
       ) {
         return;
       }
       const state = useVttStore.getState();
 
-      // Ctrl+Z => undo last action
+      if (e.key === "Escape") {
+        clearOverlay();
+        state.clearSelectionOrTopLayer();
+        return;
+      }
+
+      // When a modal dialog is open, keep keyboard focus inside modal (do not move hero on WASD!)
+      if (state.openActorId || state.shownHandout) {
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         void state.undoLast();
         return;
       }
 
-      if (e.code === "Space" && e.shiftKey && state.me?.role === "dm" && state.encounter?.active) {
+      const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
+      if (e.code === "Space" && e.shiftKey && effDm && state.encounter?.active) {
         e.preventDefault();
         void state.nextTurn();
         return;
@@ -378,16 +590,15 @@ export function VttCanvas() {
 
       if (e.code === "Space") {
         spaceHeld = true;
-      } else if (e.key === "Escape") {
-        clearOverlay();
-        state.setTool("select");
+      } else if (e.code === "KeyE") {
+        state.confirmInspectedAction();
       } else if (e.key.toLowerCase() === "m") {
         state.setTool("ruler");
       } else if (e.key.toLowerCase() === "v") {
         state.setTool("select");
       } else if (e.key.toLowerCase() === "p") {
         state.setTool("ping");
-      } else if (state.selectedTokenId && state.activeScene && !state.openActorId) {
+      } else if (state.activeHeroTokenId && state.activeScene) {
         let dx = 0;
         let dy = 0;
         const k = e.key.toLowerCase();
@@ -397,12 +608,12 @@ export function VttCanvas() {
         else if (k === "d" || e.key === "ArrowRight") dx = 1;
         if (dx !== 0 || dy !== 0) {
           e.preventDefault();
-          const tok = state.tokens.find((t) => t.id === state.selectedTokenId);
-          if (!tok) return;
+          const heroTok = state.tokens.find((t) => t.id === state.activeHeroTokenId);
+          if (!heroTok || !canControlToken(heroTok, state.me, state.viewAsPlayer)) return;
           void state.moveToken(
-            tok.id,
-            tok.x + dx * state.activeScene.gridSize,
-            tok.y + dy * state.activeScene.gridSize,
+            heroTok.id,
+            heroTok.x + dx * state.activeScene.gridSize,
+            heroTok.y + dy * state.activeScene.gridSize,
             true
           );
         }
@@ -419,24 +630,25 @@ export function VttCanvas() {
       const state = useVttStore.getState();
       const scene = state.activeScene;
       const pt = getWorldPoint(e.clientX, e.clientY);
+      const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
 
-      if (e.button === 1 || (e.button === 0 && (spaceHeld || state.tool === "pan"))) {
+      if (e.button === 1 || (e.button === 0 && spaceHeld)) {
         isPanning = true;
         panStart = { x: e.clientX, y: e.clientY, worldX: world.x, worldY: world.y };
+        el.style.cursor = "grabbing";
         el.setPointerCapture(e.pointerId);
         return;
       }
 
       if (e.button === 2) {
-        // Right-click on wall/door in wall/door tool deletes it for DM
-        if (state.me?.role === "dm" && (state.tool === "wall" || state.tool === "door")) {
+        if (effDm && (state.tool === "wall" || state.tool === "door")) {
           const hitWall = findWallAt(pt, state.walls);
           if (hitWall) {
             void state.deleteWall(hitWall.id);
             return;
           }
         }
-        if (e.shiftKey && state.me?.role === "dm") {
+        if (e.shiftKey && effDm) {
           state.pullCamera(pt.x, pt.y);
         } else {
           state.pingCamera(pt.x, pt.y);
@@ -457,7 +669,7 @@ export function VttCanvas() {
         return;
       }
 
-      if (state.tool === "wall" || state.tool === "door") {
+      if (effDm && (state.tool === "wall" || state.tool === "door")) {
         shapeStart = e.altKey
           ? pt
           : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
@@ -467,9 +679,7 @@ export function VttCanvas() {
 
       if (
         state.tool === "template" ||
-        state.tool === "fogReveal" ||
-        state.tool === "fogHide" ||
-        state.tool === "calibrate"
+        (effDm && (state.tool === "fogReveal" || state.tool === "fogHide" || state.tool === "calibrate"))
       ) {
         shapeStart = pt;
         el.setPointerCapture(e.pointerId);
@@ -482,36 +692,83 @@ export function VttCanvas() {
         return;
       }
 
-      // Select tool: check interactive doors first (only if not clicking directly on a token)
-      const hitToken = [...state.tokens].reverse().find((t) => {
+      // Smart default Camera ("pan") & Select ("select") token / door interaction
+      const visibleTokens = state.tokens.filter((t) => effDm || !t.hidden);
+      const hitToken = [...visibleTokens].reverse().find((t) => {
         const halfW = (t.widthCells * scene.gridSize) / 2;
         const halfH = (t.heightCells * scene.gridSize) / 2;
         return Math.abs(pt.x - t.x) <= halfW && Math.abs(pt.y - t.y) <= halfH;
       });
+      const hitDoor = !hitToken ? findDoorAt(pt, state.walls, effDm) : null;
+      const hitDemoObject =
+        !hitToken && !hitDoor
+          ? state.demoObjects.find((o) => Math.hypot(pt.x - o.x, pt.y - o.y) <= scene.gridSize * 0.42) ?? null
+          : null;
 
-      if (!hitToken) {
-        const hitDoor = findDoorAt(pt, state.walls);
-        if (hitDoor) {
-          const nextState =
-            e.shiftKey && state.me?.role === "dm"
-              ? hitDoor.doorState === "locked"
-                ? "closed"
-                : "locked"
-              : undefined;
-          void state.toggleDoor(hitDoor.id, nextState);
+      if (state.tool === "pan") {
+        // Pressing on a controllable token directly selects & drags that hero/token
+        if (hitToken && canControlToken(hitToken, state.me, state.viewAsPlayer)) {
+          resolveTokenSelection(hitToken);
+          draggingToken = {
+            id: hitToken.id,
+            offsetX: pt.x - hitToken.x,
+            offsetY: pt.y - hitToken.y,
+            startX: hitToken.x,
+            startY: hitToken.y,
+            lastPreviewAt: 0,
+          };
+          rulerStart = { x: hitToken.x, y: hitToken.y };
+          el.style.cursor = "grabbing";
+          el.setPointerCapture(e.pointerId);
           return;
         }
+
+        // Pressing on empty floor, enemy token, or door: drag > 5px pans camera, short click selects/inspects,
+        // holding >= 400ms on empty floor triggers Ping!
+        clearSmartCandidate();
+        const startPt = { x: pt.x, y: pt.y };
+        let holdTimer: number | null = null;
+        if (!hitToken && !hitDoor && !hitDemoObject) {
+          holdTimer = window.setTimeout(() => {
+            if (!smartPanCandidate || smartPanCandidate.moved || smartPanCandidate.pingFired) return;
+            smartPanCandidate.pingFired = true;
+            smartPanCandidate.holdTimer = null;
+            overlayLayerRef.current?.clear();
+            useVttStore.getState().pingCamera(startPt.x, startPt.y);
+          }, 400);
+        }
+        smartPanCandidate = {
+          pointerId: e.pointerId,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          startPt,
+          worldX: world.x,
+          worldY: world.y,
+          hitToken: hitToken ?? null,
+          hitDoor: hitDoor ?? null,
+          hitDemoObject,
+          moved: false,
+          pingFired: false,
+          holdTimer,
+          holdStartAt: performance.now(),
+        };
+        el.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      if (!hitToken && hitDoor) {
+        resolveDoorSelection(hitDoor, e);
+        return;
+      }
+
+      if (!hitToken && !hitDoor && hitDemoObject) {
+        resolveDemoObjectSelection(hitDemoObject, e);
+        return;
       }
 
       if (hitToken) {
-        state.setSelectedTokenId(hitToken.id);
-        const canDrag =
-          state.me?.role === "dm" ||
-          (!hitToken.locked &&
-            !hitToken.hidden &&
-            (hitToken.controlledByUserIds.length === 0 ||
-              hitToken.controlledByUserIds.includes(state.me?.id ?? "")));
-        if (canDrag) {
+        const controllable = resolveTokenSelection(hitToken);
+        if (controllable) {
           draggingToken = {
             id: hitToken.id,
             offsetX: pt.x - hitToken.x,
@@ -524,7 +781,8 @@ export function VttCanvas() {
           el.setPointerCapture(e.pointerId);
         }
       } else {
-        state.setSelectedTokenId(null);
+        state.setInspectedEntity(null);
+        state.setTargetTokenId(null);
       }
     };
 
@@ -539,19 +797,41 @@ export function VttCanvas() {
         return;
       }
 
+      if (smartPanCandidate) {
+        const distPx = Math.hypot(
+          e.clientX - smartPanCandidate.clientX,
+          e.clientY - smartPanCandidate.clientY
+        );
+        if (!smartPanCandidate.moved && distPx > 5) {
+          if (smartPanCandidate.holdTimer) {
+            window.clearTimeout(smartPanCandidate.holdTimer);
+            smartPanCandidate.holdTimer = null;
+          }
+          overlayLayerRef.current?.clear();
+          smartPanCandidate.moved = true;
+        }
+        if (smartPanCandidate.moved && !smartPanCandidate.pingFired) {
+          world.x = smartPanCandidate.worldX + (e.clientX - smartPanCandidate.clientX);
+          world.y = smartPanCandidate.worldY + (e.clientY - smartPanCandidate.clientY);
+          el.style.cursor = "grabbing";
+          renderFogAndLighting();
+          return;
+        }
+      }
+
       const pt = getWorldPoint(e.clientX, e.clientY);
       const state = useVttStore.getState();
       const scene = state.activeScene;
       const overlay = overlayLayerRef.current;
+      const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
 
-      // Update hover cell highlight & coordinates readout
       if (scene && hoverLayerRef.current) {
         const col = Math.floor((pt.x - scene.gridOffsetX) / scene.gridSize);
         const row = Math.floor((pt.y - scene.gridOffsetY) / scene.gridSize);
         const inside = pt.x >= 0 && pt.y >= 0 && pt.x <= scene.width && pt.y <= scene.height;
         const hg = hoverLayerRef.current;
         hg.clear();
-        if (inside && state.tool === "select") {
+        if (inside && (state.tool === "select" || state.tool === "pan")) {
           hg.rect(
             scene.gridOffsetX + col * scene.gridSize,
             scene.gridOffsetY + row * scene.gridSize,
@@ -564,14 +844,14 @@ export function VttCanvas() {
             scene.gridSize,
             scene.gridSize
           ).stroke({ color: 0xd9a441, width: 1.5, alpha: 0.35 });
-          // Highlight interactive door on hover
-          const hDoor = findDoorAt(pt, state.walls);
+
+          const hDoor = findDoorAt(pt, state.walls, effDm);
           if (hDoor) {
             el.style.cursor = "pointer";
             if (hoveredWallIdRef.current !== hDoor.id && wallLayerRef.current) {
               hoveredWallIdRef.current = hDoor.id;
               drawWallsLayer(wallLayerRef.current, state.walls, {
-                isDm: state.me?.role === "dm",
+                isDm: effDm,
                 editingWalls: false,
                 lightingEnabled: Boolean(scene.lightingEnabled),
                 hoveredWallId: hDoor.id,
@@ -582,14 +862,14 @@ export function VttCanvas() {
             if (hoveredWallIdRef.current !== null && wallLayerRef.current) {
               hoveredWallIdRef.current = null;
               drawWallsLayer(wallLayerRef.current, state.walls, {
-                isDm: state.me?.role === "dm",
+                isDm: effDm,
                 editingWalls: false,
                 lightingEnabled: Boolean(scene.lightingEnabled),
                 hoveredWallId: null,
               });
             }
           }
-        } else if (state.me?.role === "dm" && (state.tool === "wall" || state.tool === "door")) {
+        } else if (effDm && (state.tool === "wall" || state.tool === "door")) {
           const hw = findWallAt(pt, state.walls);
           const nextId = hw?.id ?? null;
           if (hoveredWallIdRef.current !== nextId && wallLayerRef.current && scene) {
@@ -616,7 +896,7 @@ export function VttCanvas() {
         return;
       }
 
-      if ((state.tool === "wall" || state.tool === "door") && shapeStart && scene && overlay) {
+      if (effDm && (state.tool === "wall" || state.tool === "door") && shapeStart && scene && overlay) {
         const end = e.altKey
           ? pt
           : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
@@ -642,21 +922,15 @@ export function VttCanvas() {
         return;
       }
 
-      if ((state.tool === "fogReveal" || state.tool === "fogHide" || state.tool === "calibrate") && shapeStart && overlay) {
+      if (effDm && (state.tool === "fogReveal" || state.tool === "fogHide" || state.tool === "calibrate") && shapeStart && overlay) {
         const rx = Math.min(shapeStart.x, pt.x);
         const ry = Math.min(shapeStart.y, pt.y);
         const rw = Math.abs(pt.x - shapeStart.x);
         const rh = Math.abs(pt.y - shapeStart.y);
         overlay.clear();
         const c = state.tool === "fogReveal" ? 0x22c55e : state.tool === "calibrate" ? 0x38bdf8 : 0xef4444;
-        overlay.rect(rx, ry, rw, rh).fill({
-          color: c,
-          alpha: 0.25,
-        });
-        overlay.rect(rx, ry, rw, rh).stroke({
-          color: c,
-          width: 2,
-        });
+        overlay.rect(rx, ry, rw, rh).fill({ color: c, alpha: 0.25 });
+        overlay.rect(rx, ry, rw, rh).stroke({ color: c, width: 2 });
         return;
       }
 
@@ -667,7 +941,7 @@ export function VttCanvas() {
           const r = Math.hypot(pt.x - shapeStart.x, pt.y - shapeStart.y);
           drawShape(overlay, "circle", { x: shapeStart.x, y: shapeStart.y, radius: r }, colorNum, 0.25);
           if (rulerTextRef.current) {
-            rulerTextRef.current.text = `${Math.round((r / scene.gridSize) * scene.cellDistance)} ${scene.gridUnit}`;
+            rulerTextRef.current.text = `${Math.round((r / scene.gridSize) * scene.cellDistance)} ${formatUnitLabel(scene.gridUnit)}`;
             rulerTextRef.current.position.set(pt.x, pt.y - 16);
             rulerTextRef.current.visible = true;
           }
@@ -677,7 +951,7 @@ export function VttCanvas() {
           const y = pt.y >= shapeStart.y ? shapeStart.y : shapeStart.y - size;
           drawShape(overlay, "cube", { x, y, width: size, height: size }, colorNum, 0.25);
           if (rulerTextRef.current) {
-            rulerTextRef.current.text = `${Math.round((size / scene.gridSize) * scene.cellDistance)} ${scene.gridUnit}`;
+            rulerTextRef.current.text = `${Math.round((size / scene.gridSize) * scene.cellDistance)} ${formatUnitLabel(scene.gridUnit)}`;
             rulerTextRef.current.position.set(x + size / 2, y - 16);
             rulerTextRef.current.visible = true;
           }
@@ -685,7 +959,7 @@ export function VttCanvas() {
           drawShape(overlay, "cone", { x1: shapeStart.x, y1: shapeStart.y, x2: pt.x, y2: pt.y }, colorNum, 0.25);
           const len = Math.hypot(pt.x - shapeStart.x, pt.y - shapeStart.y);
           if (rulerTextRef.current) {
-            rulerTextRef.current.text = `${Math.round((len / scene.gridSize) * scene.cellDistance)} ${scene.gridUnit}`;
+            rulerTextRef.current.text = `${Math.round((len / scene.gridSize) * scene.cellDistance)} ${formatUnitLabel(scene.gridUnit)}`;
             rulerTextRef.current.position.set(pt.x, pt.y - 16);
             rulerTextRef.current.visible = true;
           }
@@ -721,6 +995,7 @@ export function VttCanvas() {
     const onPointerUp = (e: PointerEvent) => {
       if (isPanning) {
         isPanning = false;
+        el.style.cursor = "";
         try {
           el.releasePointerCapture(e.pointerId);
         } catch {
@@ -729,16 +1004,45 @@ export function VttCanvas() {
         return;
       }
 
+      if (smartPanCandidate) {
+        const c = smartPanCandidate;
+        clearSmartCandidate();
+        overlayLayerRef.current?.clear();
+        el.style.cursor = "";
+        try {
+          el.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        if (c.moved || c.pingFired) {
+          return;
+        }
+        // Short click without dragging -> resolve selection / inspection
+        const curState = useVttStore.getState();
+        if (c.hitDoor) {
+          resolveDoorSelection(c.hitDoor, e);
+        } else if (c.hitDemoObject) {
+          resolveDemoObjectSelection(c.hitDemoObject, e);
+        } else if (c.hitToken) {
+          resolveTokenSelection(c.hitToken);
+        } else {
+          curState.setInspectedEntity(null);
+          curState.setTargetTokenId(null);
+        }
+        return;
+      }
+
       const state = useVttStore.getState();
       const scene = state.activeScene;
       const pt = getWorldPoint(e.clientX, e.clientY);
+      const effDm = isEffectiveDm(state.me, state.viewAsPlayer);
 
       if (state.tool === "ruler") {
         clearOverlay();
         return;
       }
 
-      if ((state.tool === "wall" || state.tool === "door") && shapeStart && scene) {
+      if (effDm && (state.tool === "wall" || state.tool === "door") && shapeStart && scene) {
         const end = e.altKey
           ? pt
           : snapToGridCorner(pt.x, pt.y, scene.gridSize, scene.gridOffsetX, scene.gridOffsetY);
@@ -757,7 +1061,7 @@ export function VttCanvas() {
         return;
       }
 
-      if (state.tool === "calibrate" && shapeStart && scene) {
+      if (effDm && state.tool === "calibrate" && shapeStart && scene) {
         const rx = Math.min(shapeStart.x, pt.x);
         const ry = Math.min(shapeStart.y, pt.y);
         const rw = Math.abs(pt.x - shapeStart.x);
@@ -772,12 +1076,12 @@ export function VttCanvas() {
             gridOffsetY: Math.round(((ry % cell) + cell) % cell),
           });
           state.showToast("info", `Сетка откалибрована: ${cell}px`);
-          state.setTool("select");
+          state.setTool("pan");
         }
         return;
       }
 
-      if ((state.tool === "fogReveal" || state.tool === "fogHide") && shapeStart) {
+      if (effDm && (state.tool === "fogReveal" || state.tool === "fogHide") && shapeStart) {
         const rx = Math.min(shapeStart.x, pt.x);
         const ry = Math.min(shapeStart.y, pt.y);
         const rw = Math.abs(pt.x - shapeStart.x);
@@ -832,6 +1136,7 @@ export function VttCanvas() {
         const moved = Math.hypot(finalX - draggingToken.startX, finalY - draggingToken.startY) > 4;
         const id = draggingToken.id;
         draggingToken = null;
+        el.style.cursor = "";
         clearOverlay();
         try {
           el.releasePointerCapture(e.pointerId);
@@ -867,6 +1172,8 @@ export function VttCanvas() {
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
+    let resizeObserver: ResizeObserver | null = null;
+
     (async () => {
       await app.init({
         resizeTo: el,
@@ -887,6 +1194,9 @@ export function VttCanvas() {
       const bgLayer = new Container();
       const gridLayer = new Graphics();
       const hoverLayer = new Graphics();
+      const guideLayer = new Container();
+      const guideGfx = new Graphics();
+      guideLayer.addChild(guideGfx);
       const drawingLayer = new Graphics();
       const tokenLayer = new Container();
       const wallLayer = new Graphics();
@@ -905,7 +1215,19 @@ export function VttCanvas() {
       rulerText.anchor.set(0.5);
       rulerText.visible = false;
 
-      world.addChild(bgLayer, gridLayer, hoverLayer, drawingLayer, tokenLayer, wallLayer, overlayLayer, weatherLayer, pingLayer, rulerText);
+      world.addChild(
+        bgLayer,
+        gridLayer,
+        hoverLayer,
+        guideLayer,
+        drawingLayer,
+        tokenLayer,
+        wallLayer,
+        overlayLayer,
+        weatherLayer,
+        pingLayer,
+        rulerText
+      );
       app.stage.addChild(world);
 
       appRef.current = app;
@@ -913,6 +1235,8 @@ export function VttCanvas() {
       bgLayerRef.current = bgLayer;
       gridLayerRef.current = gridLayer;
       hoverLayerRef.current = hoverLayer;
+      guideLayerRef.current = guideLayer;
+      guideGfxRef.current = guideGfx;
       drawingLayerRef.current = drawingLayer;
       tokenLayerRef.current = tokenLayer;
       wallLayerRef.current = wallLayer;
@@ -921,7 +1245,31 @@ export function VttCanvas() {
       pingLayerRef.current = pingLayer;
       rulerTextRef.current = rulerText;
 
-      // Weather particles buffer
+      const initRect = el.getBoundingClientRect();
+      lastSizeRef.current = { width: initRect.width, height: initRect.height };
+
+      // Preserve world center & scale whenever side panels collapse/expand or window resizes
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry || !worldRef.current) return;
+        const { width, height } = entry.contentRect;
+        if (width < 10 || height < 10) return;
+        const prev = lastSizeRef.current;
+        if (prev && (Math.abs(prev.width - width) > 0.5 || Math.abs(prev.height - height) > 0.5)) {
+          if (cameraInitializedForSceneRef.current) {
+            worldRef.current.x += (width - prev.width) / 2;
+            worldRef.current.y += (height - prev.height) / 2;
+          }
+          app.renderer.resize(width, height);
+          renderFogAndLighting();
+          if (useVttStore.getState().actionFeedback) {
+            setCameraTick((n) => n + 1);
+          }
+        }
+        lastSizeRef.current = { width, height };
+      });
+      resizeObserver.observe(el);
+
       const particles = Array.from({ length: 120 }, () => ({
         x: Math.random() * 2400,
         y: Math.random() * 1600,
@@ -933,8 +1281,31 @@ export function VttCanvas() {
         const dt = ticker.deltaTime;
         const g = pingLayerRef.current;
         const wg = weatherLayerRef.current;
+        const overlay = overlayLayerRef.current;
         const state = useVttStore.getState();
         const scene = state.activeScene;
+
+        // Draw subtle charging ring when holding LMB on empty floor for Ping
+        if (
+          overlay &&
+          smartPanCandidate &&
+          !smartPanCandidate.moved &&
+          !smartPanCandidate.pingFired &&
+          !smartPanCandidate.hitToken &&
+          !smartPanCandidate.hitDoor
+        ) {
+          const elapsed = performance.now() - smartPanCandidate.holdStartAt;
+          if (elapsed > 110) {
+            const pct = Math.min(1, (elapsed - 110) / 290);
+            const { x, y } = smartPanCandidate.startPt;
+            overlay.clear();
+            overlay.circle(x, y, 22).stroke({ color: 0xfbbf24, width: 2, alpha: 0.28 });
+            overlay
+              .moveTo(x, y - 22)
+              .arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + pct * Math.PI * 2)
+              .stroke({ color: 0xfbbf24, width: 3.5, alpha: 0.95 });
+          }
+        }
 
         if (wg && scene) {
           wg.clear();
@@ -994,6 +1365,8 @@ export function VttCanvas() {
 
     return () => {
       destroyed = true;
+      clearSmartCandidate();
+      resizeObserver?.disconnect();
       el.removeEventListener("pointerdown", onPointerDown);
       el.removeEventListener("pointermove", onPointerMove);
       el.removeEventListener("pointerup", onPointerUp);
@@ -1023,15 +1396,11 @@ export function VttCanvas() {
     if (!recenterNonce || !containerRef.current || !worldRef.current || !activeScene) return;
     const rect = containerRef.current.getBoundingClientRect();
     const world = worldRef.current;
-    const focusW = activeScene.backgroundUrl ? activeScene.width : 1480;
-    const focusH = activeScene.backgroundUrl ? activeScene.height : 940;
-    const scale = Math.max(0.45, Math.min(1.05, Math.min(rect.width / focusW, rect.height / focusH) * 0.94));
-    world.scale.set(scale);
-    const centerX = activeScene.backgroundUrl ? activeScene.width / 2 : 1020;
-    const centerY = activeScene.backgroundUrl ? activeScene.height / 2 : 700;
-    world.x = rect.width / 2 - centerX * scale;
-    world.y = rect.height / 2 - centerY * scale;
-    useVttStore.getState().setZoomPercent(Math.round(scale * 100));
+    const fit = computeAutoFitView(rect, activeScene, 1480, 940, 1020, 700);
+    world.scale.set(fit.scale);
+    world.x = fit.x;
+    world.y = fit.y;
+    useVttStore.getState().setZoomPercent(Math.round(fit.scale * 100));
     renderFogAndLighting();
   }, [recenterNonce, activeScene]);
 
@@ -1088,7 +1457,6 @@ export function VttCanvas() {
           });
       }
     } else {
-      // Render atmospheric built-in procedural battlemap based on scene name
       const preset = inferPresetFromSceneName(activeScene.name);
       const mapCanvas = generatePresetMapCanvas(
         preset,
@@ -1116,15 +1484,12 @@ export function VttCanvas() {
     if (world && el && cameraInitializedForSceneRef.current !== activeScene.id) {
       cameraInitializedForSceneRef.current = activeScene.id;
       const rect = el.getBoundingClientRect();
-      const focusW = activeScene.backgroundUrl ? activeScene.width : 1120;
-      const focusH = activeScene.backgroundUrl ? activeScene.height : 740;
-      const scale = Math.max(0.45, Math.min(1.05, Math.min(rect.width / focusW, rect.height / focusH) * 0.92));
-      world.scale.set(scale);
-      const centerX = activeScene.backgroundUrl ? activeScene.width / 2 : 770;
-      const centerY = activeScene.backgroundUrl ? activeScene.height / 2 : 665;
-      world.x = rect.width / 2 - centerX * scale;
-      world.y = rect.height / 2 - centerY * scale;
-      useVttStore.getState().setZoomPercent(Math.round(scale * 100));
+      lastSizeRef.current = { width: rect.width, height: rect.height };
+      const fit = computeAutoFitView(rect, activeScene, 1120, 740, 770, 665);
+      world.scale.set(fit.scale);
+      world.x = fit.x;
+      world.y = fit.y;
+      useVttStore.getState().setZoomPercent(Math.round(fit.scale * 100));
     }
 
     renderFogAndLighting();
@@ -1148,16 +1513,199 @@ export function VttCanvas() {
   useEffect(() => {
     const g = wallLayerRef.current;
     if (!canvasReady || !g) return;
-    const isDm = useVttStore.getState().me?.role === "dm";
-    const editingWalls = isDm && (tool === "wall" || tool === "door");
+    const editingWalls = effectiveDm && (tool === "wall" || tool === "door");
     drawWallsLayer(g, walls, {
-      isDm,
+      isDm: effectiveDm,
       editingWalls,
       lightingEnabled: Boolean(activeScene?.lightingEnabled),
       hoveredWallId: hoveredWallIdRef.current,
     });
     renderFogAndLighting();
-  }, [walls, activeScene?.lightingEnabled, tool, canvasReady]);
+  }, [walls, activeScene?.lightingEnabled, tool, canvasReady, effectiveDm]);
+
+  // Render tactical guide layer: hazards (with hatch pattern), approach/attack route, group route
+  useEffect(() => {
+    const container = guideLayerRef.current;
+    const g = guideGfxRef.current;
+    if (!canvasReady || !container || !g || !activeScene) return;
+
+    // Preserve guideGfx as child 0, clear old labels
+    while (container.children.length > 1) {
+      container.removeChildAt(1);
+    }
+    g.clear();
+
+    // 1. Hazardous terrain zones: color + diagonal warning stripes + triangle badge (accessible without color)
+    for (const hz of demoHazards) {
+      g.rect(hz.x, hz.y, hz.width, hz.height).fill({ color: 0xf59e0b, alpha: 0.12 });
+      g.rect(hz.x, hz.y, hz.width, hz.height).stroke({ color: 0xfbbf24, width: 2, alpha: 0.75 });
+      const step = 14;
+      for (let d = -hz.height; d < hz.width + hz.height; d += step) {
+        const xStart = Math.max(hz.x, hz.x + d);
+        const yStart = Math.max(hz.y, hz.y + Math.max(0, -d));
+        const xEnd = Math.min(hz.x + hz.width, hz.x + d + hz.height);
+        const yEnd = Math.min(hz.y + hz.height, hz.y + hz.height - Math.max(0, d + hz.height - hz.width));
+        if (xEnd > xStart && yEnd > yStart) {
+          g.moveTo(xStart, yStart).lineTo(xEnd, yEnd).stroke({
+            color: 0xfbbf24,
+            width: 1.5,
+            alpha: 0.35,
+          });
+        }
+      }
+      addContrastPillText(container, "Масло", hz.x + hz.width / 2, hz.y + hz.height - 14, 0xfef08a, 10, 0xb45309);
+    }
+
+    // 1b. Demo world interactables (blacksmith, chest, noticeboard)
+    for (const obj of demoObjects) {
+      const selectedObj = inspectedEntity?.kind === "demo_object" && inspectedEntity.id === obj.id;
+      const badgeColor = obj.kind === "npc" ? 0x7eb8d6 : obj.kind === "chest" ? 0xe6c48b : 0xb5a795;
+      if (selectedObj) {
+        g.circle(obj.x, obj.y, 26).stroke({ color: 0xffdf8d, width: 2.5, alpha: 0.95 });
+      }
+      g.roundRect(obj.x - 16, obj.y - 16, 32, 32, 6).fill({ color: 0x131117, alpha: 0.94 });
+      g.roundRect(obj.x - 16, obj.y - 16, 32, 32, 6).stroke({
+        color: selectedObj ? 0xffdf8d : badgeColor,
+        width: 1.8,
+      });
+      if (obj.kind === "npc") {
+        g.moveTo(obj.x - 6, obj.y - 4).lineTo(obj.x + 2, obj.y - 4).lineTo(obj.x + 2, obj.y + 1).lineTo(obj.x - 6, obj.y + 1).closePath().stroke({ color: badgeColor, width: 1.6 });
+        g.moveTo(obj.x + 2, obj.y - 1).lineTo(obj.x + 7, obj.y + 5).stroke({ color: badgeColor, width: 1.8 });
+      } else if (obj.kind === "chest") {
+        g.roundRect(obj.x - 7, obj.y - 2, 14, 9, 2).stroke({ color: badgeColor, width: 1.6 });
+        g.moveTo(obj.x - 4, obj.y - 2).lineTo(obj.x - 4, obj.y - 6).lineTo(obj.x + 4, obj.y - 6).lineTo(obj.x + 4, obj.y - 2).stroke({ color: badgeColor, width: 1.6 });
+      } else {
+        g.roundRect(obj.x - 6, obj.y - 7, 12, 14, 1.5).stroke({ color: badgeColor, width: 1.5 });
+        g.moveTo(obj.x - 3, obj.y - 3).lineTo(obj.x + 3, obj.y - 3).stroke({ color: badgeColor, width: 1.4 });
+        g.moveTo(obj.x - 3, obj.y + 1).lineTo(obj.x + 3, obj.y + 1).stroke({ color: badgeColor, width: 1.4 });
+      }
+      addContrastPillText(container, obj.name, obj.x, obj.y + 26, badgeColor, 10, badgeColor);
+    }
+
+    const hero = activeHeroTokenId ? tokens.find((t) => t.id === activeHeroTokenId) : null;
+    const storeSnapshot = useVttStore.getState();
+    const rule = storeSnapshot.campaign?.settings.diagonalRule ?? "5-5-5";
+    const playersAllowed = storeSnapshot.campaign?.settings.playersCanOpenUnlockedDoors ?? true;
+
+    const drawGridRoute = (waypoints: { x: number; y: number }[], dest: { x: number; y: number }, dist: number, labelPrefix: string) => {
+      const half = activeScene.gridSize / 2;
+      g.rect(dest.x - half + 3, dest.y - half + 3, activeScene.gridSize - 6, activeScene.gridSize - 6).fill({
+        color: 0xffe09c,
+        alpha: 0.14,
+      });
+      g.rect(dest.x - half + 3, dest.y - half + 3, activeScene.gridSize - 6, activeScene.gridSize - 6).stroke({
+        color: 0xffe09c,
+        width: 2,
+        alpha: 0.85,
+      });
+      if (waypoints.length >= 2) {
+        for (let i = 0; i < waypoints.length - 1; i++) {
+          drawDashedLine(g, waypoints[i]!.x, waypoints[i]!.y, waypoints[i + 1]!.x, waypoints[i + 1]!.y, 0xffe09c, 3, 0.9, 8, 5);
+          if (i > 0) {
+            g.circle(waypoints[i]!.x, waypoints[i]!.y, 4).fill({ color: 0xffe09c, alpha: 0.8 });
+          }
+        }
+      }
+      g.circle(dest.x, dest.y, 6).fill({ color: 0xffe09c });
+      g.circle(dest.x, dest.y, 6).stroke({ color: 0x0f172a, width: 2 });
+      const mid = waypoints.length >= 2
+        ? {
+            x: waypoints[0]!.x * 0.42 + dest.x * 0.58,
+            y: waypoints[0]!.y * 0.42 + dest.y * 0.58 - 18,
+          }
+        : { x: dest.x, y: dest.y - 18 };
+      addContrastPillText(
+        container,
+        `${labelPrefix}${dist} ${formatUnitLabel(activeScene.gridUnit)}`,
+        mid.x,
+        mid.y,
+        0xffe09c,
+        11,
+        0xd9a441
+      );
+    };
+
+    // 2. Active hero -> inspected door reachable approach route
+    if (hero && inspectedEntity?.kind === "door") {
+      const door = walls.find((w) => w.id === inspectedEntity.id);
+      if (door) {
+        const doorInfo = describeDoorInteraction({
+          door,
+          heroToken: hero,
+          scene: activeScene,
+          effectiveDm,
+          playersAllowed,
+          diagonalRule: rule,
+        });
+        if (doorInfo.distanceUnits !== null && doorInfo.waypoints.length >= 2) {
+          drawGridRoute(
+            doorInfo.waypoints,
+            doorInfo.approachDestination,
+            doorInfo.distanceUnits,
+            doorInfo.needsApproach ? "Подход · " : ""
+          );
+        }
+      }
+    }
+
+    // 2b. Active hero -> inspected world object reachable approach route
+    if (hero && inspectedEntity?.kind === "demo_object") {
+      const obj = demoObjects.find((o) => o.id === inspectedEntity.id);
+      if (obj) {
+        const approach = describeObjectApproach(hero, { x: obj.x, y: obj.y }, activeScene, rule);
+        if (approach.route && approach.distanceUnits !== null) {
+          drawGridRoute(
+            approach.route.waypoints,
+            approach.route.destination,
+            approach.distanceUnits,
+            approach.needsApproach ? "Подход · " : ""
+          );
+        }
+      }
+    }
+
+    // 3. Active hero -> attack target range guide
+    if (hero && targetTokenId && targetTokenId !== hero.id) {
+      const tgt = tokens.find((t) => t.id === targetTokenId && (effectiveDm || !t.hidden));
+      if (tgt) {
+        drawDashedLine(g, hero.x, hero.y, tgt.x, tgt.y, 0xf8c481, 2.8, 0.85, 7, 6);
+        const dist = measureDistanceBetweenPoints(hero, tgt, activeScene, rule);
+        addContrastPillText(
+          container,
+          `${dist} ${formatUnitLabel(activeScene.gridUnit)}`,
+          (hero.x + tgt.x) / 2,
+          (hero.y + tgt.y) / 2 - 16,
+          0xfef08a,
+          11,
+          0xb45309
+        );
+      }
+    }
+
+    // 4. Demo group route visualization (isolated preview data)
+    if (demoGroupRoute) {
+      for (const m of demoGroupRoute.members) {
+        const tok = tokens.find((t) => t.name === m.name);
+        if (!tok) continue;
+        const tx = m.cellX * activeScene.gridSize + activeScene.gridSize / 2;
+        const ty = m.cellY * activeScene.gridSize + activeScene.gridSize / 2;
+        drawDashedLine(g, tok.x, tok.y, tx, ty, 0x38bdf8, 2.5, 0.85, 6, 5);
+        g.circle(tx, ty, 8).stroke({ color: 0x38bdf8, width: 2.5 });
+      }
+    }
+  }, [
+    canvasReady,
+    activeScene,
+    tokens,
+    walls,
+    activeHeroTokenId,
+    targetTokenId,
+    inspectedEntity,
+    demoHazards,
+    demoObjects,
+    demoGroupRoute,
+    effectiveDm,
+  ]);
 
   // Render tokens
   useEffect(() => {
@@ -1165,51 +1713,86 @@ export function VttCanvas() {
     if (!canvasReady || !tokenLayer || !activeScene) return;
     tokenLayer.removeChildren();
 
+    const visibleTokens = tokens.filter((t) => effectiveDm || !t.hidden);
+
     const drawToken = (t: Token) => {
       const container = new Container();
       container.label = t.id;
       const preview = previewPositions[t.id];
       container.position.set(preview?.x ?? t.x, preview?.y ?? t.y);
-      container.alpha = t.hidden ? 0.45 : 1;
+      container.alpha = t.hidden ? 0.56 : 1;
 
       const size = Math.max(t.widthCells, t.heightCells) * activeScene.gridSize;
       const radius = size * 0.44;
       const baseColor = parseHexColor(t.color, 0x3b82f6);
-      const isSelected = t.id === selectedTokenId;
-      const isActiveTurn = t.id === activeTurnTokenId;
+      const isHero = t.id === activeHeroTokenId;
+      const isTarget = t.id === targetTokenId;
+      const isInspected = inspectedEntity?.kind === "token" && inspectedEntity.id === t.id;
+      const isActiveTurn = Boolean(activeTurnTokenId && t.id === activeTurnTokenId);
 
       // Soft grounding drop shadow under token
       const shadow = new Graphics();
       shadow.ellipse(0, 6, radius * 0.96, radius * 0.9).fill({ color: 0x000000, alpha: 0.45 });
       container.addChild(shadow);
 
+      // Active initiative turn aura (only when active & valid turnIndex >= 0)
       if (isActiveTurn) {
         const turnRing = new Graphics();
-        turnRing.circle(0, 0, radius + 12).fill({ color: 0xd9a441, alpha: 0.24 });
-        turnRing.circle(0, 0, radius + 9).stroke({ color: 0xfbbf24, width: 3.5, alpha: 0.95 });
+        turnRing.circle(0, 0, radius + 12).fill({ color: 0xd9a441, alpha: 0.22 });
+        turnRing.circle(0, 0, radius + 10).stroke({ color: 0xfbbf24, width: 3.5, alpha: 0.95 });
         container.addChild(turnRing);
       }
 
-      if (isSelected) {
-        const ring = new Graphics();
-        ring.circle(0, 0, radius + 5).stroke({ color: 0x38bdf8, width: 3 });
-        container.addChild(ring);
+      // Active controlled hero ring (brass highlight gold)
+      if (isHero) {
+        const heroRing = new Graphics();
+        heroRing.circle(0, 0, radius + 6).stroke({ color: 0xffdf8d, width: 2.5, alpha: 0.95 });
+        container.addChild(heroRing);
+      }
+
+      // Inspected highlight (sky brass) when inspecting non-hero or secondary selection
+      if (isInspected && !isTarget && !isHero) {
+        const inspRing = new Graphics();
+        inspRing.circle(0, 0, radius + 5).stroke({ color: 0x6bd597, width: 2.5, alpha: 0.9 });
+        container.addChild(inspRing);
+      }
+
+      // Hidden enemy dashed outline (DM only)
+      if (t.hidden) {
+        const hidRing = new Graphics();
+        drawDashedCircle(hidRing, 0, 0, radius + 6, 0xfbbf24, 2.5, 0.9);
+        container.addChild(hidRing);
+      }
+
+      // Attack target reticle corner brackets
+      if (isTarget) {
+        const tgtG = new Graphics();
+        drawTargetBrackets(tgtG, radius, 0xffe09c);
+        container.addChild(tgtG);
       }
 
       const disc = new Graphics();
       disc.circle(0, 0, radius).fill({ color: baseColor });
-      disc.circle(0, 0, radius - 2).stroke({ color: 0xffffff, width: 1, alpha: 0.18 });
+      disc.circle(0, 0, radius - 2).stroke({ color: 0x0e0b0d, width: 1.5, alpha: 0.75 });
       disc.circle(0, 0, radius).stroke({
-        color: t.hidden ? 0xef4444 : 0xd9a441,
-        width: t.hidden ? 3 : 2.5,
+        color: t.hidden ? 0xfbbf24 : isTarget ? 0xe44451 : isHero ? 0xffdf8d : 0xa88955,
+        width: t.hidden || isTarget || isHero ? 3 : 2.5,
       });
       container.addChild(disc);
+
+      const fallbackTxt = new Text({
+        text: t.hidden ? "?" : t.name.slice(0, 2).toUpperCase(),
+        style: { fontSize: Math.max(12, radius * 0.62), fontWeight: "bold", fill: 0xffffff },
+      });
+      fallbackTxt.anchor.set(0.5);
+      container.addChild(fallbackTxt);
 
       if (t.imageUrl) {
         const url = t.imageUrl;
         void loadImageTexture(url)
           .then((tex) => {
             if (container.destroyed) return;
+            fallbackTxt.visible = false;
             const sprite = new Sprite(tex);
             sprite.anchor.set(0.5);
             const scale = Math.max((radius * 2) / tex.width, (radius * 2) / tex.height);
@@ -1220,15 +1803,9 @@ export function VttCanvas() {
             container.addChild(mask, sprite);
           })
           .catch(() => {});
-      } else {
-        const txt = new Text({
-          text: t.name.slice(0, 2).toUpperCase(),
-          style: { fontSize: Math.max(12, radius * 0.65), fontWeight: "bold", fill: 0xffffff },
-        });
-        txt.anchor.set(0.5);
-        container.addChild(txt);
       }
 
+      // Strict HP vs status dot (never fakes numbers if hpCurrent/hpMax are null)
       if (t.hpCurrent !== null && t.hpMax !== null && t.hpMax > 0) {
         const barW = size * 0.78;
         const barH = 7;
@@ -1269,51 +1846,62 @@ export function VttCanvas() {
         });
       }
 
-      if (encounter?.active && t.moveUsedCells > 0 && (isSelected || isActiveTurn)) {
+      if (encounter?.active && t.moveUsedCells > 0 && (isHero || isActiveTurn)) {
         const moveUnits = Number((t.moveUsedCells * activeScene.cellDistance).toFixed(1));
-        const mvText = new Text({
-          text: `${moveUnits} ${activeScene.gridUnit}`,
-          style: {
-            fontSize: 10,
-            fontWeight: "bold",
-            fill: 0xfde68a,
-            stroke: { color: 0x020617, width: 3 },
-          },
-        });
-        mvText.anchor.set(0.5, 1);
-        mvText.position.set(0, -radius - 10);
-        container.addChild(mvText);
+        addContrastPillText(
+          container,
+          `${moveUnits} ${formatUnitLabel(activeScene.gridUnit)}`,
+          0,
+          -radius - 16,
+          0xfde68a,
+          10,
+          0x78350f
+        );
       }
 
-      const nameTag = new Text({
-        text: t.hidden ? `👁 ${t.name}` : t.name,
-        style: {
-          fontSize: 12,
-          fontWeight: "600",
-          fill: 0xf8fafc,
-          stroke: { color: 0x020617, width: 3.5 },
-        },
-      });
-      nameTag.anchor.set(0.5, 0);
-      nameTag.position.set(0, radius + 7);
-      container.addChild(nameTag);
+      const actor = t.actorId ? actors.find((a) => a.id === t.actorId) : null;
+      const isNpcOrEnemy = !actor || actor.kind !== "pc";
+      const labelColor = isHero ? 0xffe09c : t.hidden ? 0xfcd34d : isNpcOrEnemy ? 0xfecaca : 0xf8fafc;
+      const compactName = t.name.length > 15 ? `${t.name.slice(0, 14)}…` : t.name;
+      const showHiddenPrefix = t.hidden && !/скрыт/i.test(compactName);
+      addContrastPillText(
+        container,
+        showHiddenPrefix ? `Скрыт · ${compactName}` : compactName,
+        0,
+        radius + 14,
+        labelColor,
+        11,
+        isHero ? 0xb45309 : 0x1e293b
+      );
 
       tokenLayer.addChild(container);
     };
 
-    tokens.forEach(drawToken);
+    visibleTokens.forEach(drawToken);
     renderFogAndLighting();
-  }, [tokens, previewPositions, selectedTokenId, activeScene, activeTurnTokenId, encounter?.active, canvasReady]);
+  }, [
+    tokens,
+    actors,
+    previewPositions,
+    activeHeroTokenId,
+    targetTokenId,
+    inspectedEntity,
+    activeScene,
+    activeTurnTokenId,
+    encounter?.active,
+    canvasReady,
+    effectiveDm,
+  ]);
 
   // Re-render fog when manual strokes change
   useEffect(() => {
     renderFogAndLighting();
-  }, [fogStrokes]);
+  }, [fogStrokes, viewAsPlayer]);
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     const state = useVttStore.getState();
-    if (state.me?.role !== "dm" || !state.activeScene) return;
+    if (!isEffectiveDm(state.me, state.viewAsPlayer) || !state.activeScene) return;
     const file = e.dataTransfer.files[0];
     if (!file || !file.type.startsWith("image/")) return;
 
@@ -1338,9 +1926,39 @@ export function VttCanvas() {
     });
   };
 
+  // Compute screen coordinates for target-anchored brief feedback pill
+  let feedbackPos: { left: number; top: number } | null = null;
+  if (actionFeedback && worldRef.current && containerRef.current) {
+    let wx: number | null = null;
+    let wy: number | null = null;
+    const anchorTokenId = actionFeedback.targetTokenId ?? activeHeroTokenId;
+    if (actionFeedback.wallId) {
+      const w = walls.find((wl) => wl.id === actionFeedback.wallId);
+      if (w) {
+        wx = (w.x1 + w.x2) / 2;
+        wy = (w.y1 + w.y2) / 2 - 28;
+      }
+    } else if (anchorTokenId) {
+      const t = tokens.find((tok) => tok.id === anchorTokenId);
+      if (t) {
+        wx = t.x;
+        wy = t.y - 44;
+      }
+    }
+    if (wx !== null && wy !== null) {
+      const sx = worldRef.current.x + wx * worldRef.current.scale.x;
+      const sy = worldRef.current.y + wy * worldRef.current.scale.y;
+      const rect = containerRef.current.getBoundingClientRect();
+      feedbackPos = {
+        left: Math.max(120, Math.min(rect.width - 120, sx)),
+        top: Math.max(48, Math.min(rect.height - 140, sy)),
+      };
+    }
+  }
+
   const cursorClass =
     tool === "pan"
-      ? "cursor-grab active:cursor-grabbing"
+      ? "cursor-default"
       : tool !== "select"
       ? "cursor-crosshair"
       : "cursor-default";
@@ -1350,12 +1968,29 @@ export function VttCanvas() {
       className={`relative h-full w-full overflow-hidden bg-slate-950 ${cursorClass}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
+      data-zoom-percent={zoomPercent}
     >
       <div ref={containerRef} className="h-full w-full" />
       <canvas
         ref={fogCanvasRef}
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
+      {actionFeedback && feedbackPos && (
+        <div
+          style={{ left: feedbackPos.left, top: feedbackPos.top }}
+          className={`vtt-pop pointer-events-none absolute -translate-x-1/2 -translate-y-full z-25 whitespace-nowrap rounded-md border px-3 py-1.5 text-xs font-medium shadow-[0_6px_18px_rgba(0,0,0,0.65)] ${
+            actionFeedback.tone === "hit"
+              ? "border-[#6bd597]/60 bg-[#142019] text-[#b8dfc7]"
+              : actionFeedback.tone === "error"
+              ? "border-[#b83244]/70 bg-[#231217] text-red-200"
+              : actionFeedback.tone === "miss"
+              ? "border-[#6f5c48] bg-[#19161d] text-[#cab6ce]"
+              : "border-[#d6b77f]/60 bg-[#19161d] text-[#ffdf8d]"
+          }`}
+        >
+          {actionFeedback.text}
+        </div>
+      )}
     </div>
   );
 }

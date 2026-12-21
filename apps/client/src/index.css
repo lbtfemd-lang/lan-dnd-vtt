@@ -2,11 +2,26 @@
 
 :root {
   color-scheme: dark;
-  --bg-obsidian: #0b0c10;
-  --bg-panel: rgba(16, 18, 25, 0.88);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --accent-gold: #d9a441;
-  --accent-gold-soft: rgba(217, 164, 65, 0.16);
+  --bg-obsidian: #100b15;
+  --brass-ink: #131217;
+  --brass-paper: #f8eaca;
+  --brass-gold: #e6c48b;
+  --brass-trim: #a88955;
+  --brass-select: #ffdf8d;
+  --brass-red: #b83244;
+  --brass-hp: #e44451;
+  --brass-mint: #6bd597;
+  --brass-metal: linear-gradient(180deg, #342e2c 0%, #1c1b20 22%, #16151a 80%, #282227 100%);
+  --brass-rim:
+    0 0 0 2px #0e0b0d,
+    0 0 0 3px #896843,
+    0 6px 18px rgba(5, 2, 8, 0.72),
+    inset 0 0 0 2px #141015,
+    inset 0 0 0 3px #695037;
+  --bg-panel: #17161c;
+  --border-subtle: rgba(214, 183, 127, 0.55);
+  --accent-gold: #e6c48b;
+  --accent-gold-soft: rgba(230, 196, 139, 0.16);
 }
 
 /* Remove ugly white native number input spinners in dark theme */
@@ -21,8 +36,8 @@ input[type="number"] {
 }
 
 select option {
-  background-color: #11131a;
-  color: #eceae4;
+  background-color: #16151a;
+  color: var(--brass-paper);
 }
 
 * {
@@ -38,14 +53,31 @@ body,
   padding: 0;
   overflow: hidden;
   background: var(--bg-obsidian);
-  color: #eceae4;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--brass-paper);
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.vtt-serif {
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+/* High-contrast visible focus for keyboard navigation */
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #fff3ac;
+  outline-offset: 2px;
 }
 
 @keyframes vtt-pop {
   0% {
     opacity: 0;
-    transform: translateY(8px) scale(0.96);
+    transform: translateY(6px) scale(0.97);
   }
   100% {
     opacity: 1;
@@ -69,19 +101,59 @@ body,
 }
 
 .vtt-pop {
-  animation: vtt-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation: vtt-pop 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .vtt-dice-anim {
-  animation: vtt-dice-spin 0.48s cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation: vtt-dice-spin 0.44s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.vtt-glass {
-  background: var(--bg-panel);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-subtle);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+/* Blackened metal & double-bevel brass chrome (opaque by design) */
+.vtt-glass,
+.vtt-metal {
+  background: var(--brass-metal);
+  border: 1px solid #d6b77f;
+  box-shadow: var(--brass-rim);
+  color: var(--brass-paper);
+}
+
+.vtt-brass-circle {
+  background: var(--brass-metal);
+  border: 1px solid var(--brass-gold);
+  box-shadow: var(--brass-rim);
+  border-radius: 9999px;
+}
+
+.vtt-brass-card {
+  background: #121015;
+  border: 2px solid #a68a62;
+  border-radius: 46px 46px 7px 7px;
+  box-shadow: var(--brass-rim);
+}
+
+.vtt-brass-card-active {
+  border-color: #ffdf8d;
+  box-shadow: var(--brass-rim), 0 0 18px rgba(255, 189, 82, 0.55);
+}
+
+.vtt-next-circle {
+  background: radial-gradient(circle at 50% 35%, #354f67 0%, #152037 68%, #130f14 100%);
+  border: 1px solid var(--brass-gold);
+  box-shadow: var(--brass-rim);
+  color: #fee1ab;
+}
+
+.vtt-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-weight: 600;
+  border-radius: 4px;
+  border: 1px solid #ae926a;
+  background: #100d12;
+  box-shadow: 0 2px 0 #806b4e;
+  color: #ecd1a3;
 }
 
 /* Custom subtle scrollbars */
@@ -93,13 +165,23 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(217, 164, 65, 0.22);
+  background: rgba(168, 137, 85, 0.35);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(217, 164, 65, 0.42);
+  background: rgba(230, 196, 139, 0.6);
 }
 
 input[type="range"] {
-  accent-color: var(--accent-gold);
+  accent-color: var(--brass-gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
 }

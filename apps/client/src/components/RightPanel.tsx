@@ -20,8 +20,11 @@ export function RightPanel() {
   if (!rightPanelOpen) return null;
 
   return (
-    <aside className="flex h-full w-[340px] shrink-0 flex-col border-l border-white/10 bg-[#101219]/95 backdrop-blur-md">
-      <div className="grid grid-cols-5 border-b border-white/10 bg-black/25">
+    <aside
+      aria-label="Боковая панель"
+      className="flex h-full w-[308px] xl:w-[332px] shrink-0 flex-col border-l border-[#a88955]/60 bg-[#17151c] text-[#f8eaca]"
+    >
+      <div className="grid grid-cols-5 border-b border-[#695037] bg-[#121016]" role="tablist">
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = rightTab === t.id;
@@ -29,20 +32,22 @@ export function RightPanel() {
             <button
               key={t.id}
               type="button"
+              role="tab"
+              aria-selected={active}
               onClick={() => setRightTab(t.id)}
-              className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[10px] font-medium border-b-2 transition ${
+              className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium border-b-2 transition ${
                 active
-                  ? "border-amber-400 text-amber-300 bg-white/[0.04]"
-                  : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-white/[0.02]"
+                  ? "border-[#e6c48b] text-[#ffdf8d] bg-[#936527]/20"
+                  : "border-transparent text-[#cab6ce] hover:text-[#f8eaca] hover:bg-white/[0.03]"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
               {t.label}
               {t.id === "combat" && encounter?.active && (
-                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-amber-400 shadow-[0_0_6px_#fbbf24]" />
+                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-[#e6c48b]" />
               )}
               {t.id === "audio" && ambient.playing && (
-                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+                <span className="absolute top-1.5 right-2 h-1.5 w-1.5 rounded-full bg-[#6bd597]" />
               )}
             </button>
           );

@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
-import { BookMarked, Eye, EyeOff, FileUp, Package, Plus, ScrollText, Search, Send, Trash2 } from "lucide-react";
+import { BookMarked, Eye, EyeOff, FileText, FileUp, Package, Plus, ScrollText, Search, Send, Trash2 } from "lucide-react";
 import { CompendiumEntrySchema, type CompendiumKind, type JournalEntry, type JournalKind } from "@vtt/shared";
 import { useVttStore } from "../store";
+import { isEffectiveDm } from "../lib/tactical";
 
 export function WorldPanel() {
   const {
     me,
+    viewAsPlayer,
     actors,
     journal,
     compendium,
@@ -27,7 +29,8 @@ export function WorldPanel() {
   const [newKind, setNewKind] = useState<JournalKind>("handout");
   const [newBody, setNewBody] = useState("");
   const importRef = useRef<HTMLInputElement | null>(null);
-  const isDm = me?.role === "dm";
+  const isDm = isEffectiveDm(me, viewAsPlayer);
+  const visibleJournal = isDm ? journal : journal.filter((j) => j.sharedWithPlayers);
 
   const editableActors = actors.filter((a) => !a.isTemplate && (isDm || a.ownerUserId === me?.id));
   const activeTargetId = targetActorId || editableActors[0]?.id || "";
@@ -78,16 +81,17 @@ export function WorldPanel() {
 
   const renderJournalCard = (j: JournalEntry) => {
     const hasCoins = j.coins.gp > 0 || j.coins.sp > 0 || j.coins.cp > 0 || j.coins.pp > 0;
+    const KindIcon = j.kind === "loot" ? Package : j.kind === "handout" ? ScrollText : FileText;
     return (
-      <div key={j.id} className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 space-y-1.5 text-xs">
+      <div key={j.id} className="rounded-lg border border-[#a88955]/25 bg-[#16141a] p-2.5 space-y-1.5 text-xs">
         <div className="flex items-start justify-between gap-2">
           <button
             type="button"
             onClick={() => setShownHandout(j)}
-            className="text-left font-semibold text-slate-100 hover:text-amber-300 truncate flex-1"
+            className="flex items-center gap-1.5 text-left font-medium text-[#f8eaca] hover:text-[#ffdf8d] truncate flex-1 transition-colors"
           >
-            {j.kind === "loot" ? "📦 " : j.kind === "handout" ? "📜 " : "📝 "}
-            {j.title}
+            <KindIcon className="h-3.5 w-3.5 shrink-0 text-[#a88955]" />
+            <span className="truncate">{j.title}</span>
           </button>
           {isDm && (
             <div className="flex shrink-0 gap-0.5">
@@ -257,12 +261,12 @@ export function WorldPanel() {
             </form>
           )}
 
-          {journal.length === 0 ? (
+          {visibleJournal.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
               Записей пока нет.
             </div>
           ) : (
-            journal.map(renderJournalCard)
+            visibleJournal.map(renderJournalCard)
           )}
         </div>
       ) : (

@@ -67,45 +67,49 @@ export function ChatPanel() {
         {messages.map((m) => (
           <div
             key={m.id}
-            className={`rounded-xl border p-2.5 text-xs ${
+            className={`rounded-lg border p-2.5 text-xs ${
               m.visibility === "dm"
-                ? "border-amber-500/35 bg-amber-500/10"
+                ? "border-[#a88955]/45 bg-[#201b16]"
                 : m.visibility === "whisper"
-                ? "border-purple-500/35 bg-purple-500/10"
-                : "border-slate-800 bg-slate-950/60"
+                ? "border-[#7d8da6]/45 bg-[#191d24]"
+                : "border-[#a88955]/20 bg-[#16141a]"
             }`}
           >
             <div className="flex items-center justify-between mb-1">
               <span className="font-semibold" style={{ color: m.authorColor }}>
                 {m.authorName}
               </span>
-              <span className="text-[10px] text-slate-500 flex items-center gap-1">
+              <span className="text-[11px] text-[#9b8d9a] flex items-center gap-1 tabular-nums">
                 {m.visibility === "dm" && (
-                  <span className="rounded bg-amber-500/20 px-1 text-amber-300">DM</span>
+                  <span className="rounded bg-[#2b2217] px-1 text-[#e6c48b]">DM</span>
                 )}
                 {m.visibility === "whisper" && (
-                  <span className="rounded bg-purple-500/20 px-1 text-purple-300">Шёпот</span>
+                  <span className="rounded bg-[#202733] px-1 text-[#b5c6e0]">Шёпот</span>
                 )}
-                {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                {new Date(m.createdAt).toLocaleTimeString("ru-RU", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hourCycle: "h23",
+                })}
               </span>
             </div>
 
             {m.kind === "roll" && m.rollData ? (
               <div>
                 {m.rollData.label && (
-                  <div className="text-slate-300 mb-1">{m.rollData.label}</div>
+                  <div className="text-[#dcd2c0] mb-1">{m.rollData.label}</div>
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="font-mono text-[11px] text-slate-400 break-all">
+                  <div className="font-mono text-[11px] text-[#a89c94] break-all">
                     {m.rollData.output}
                   </div>
                   <div
-                    className={`shrink-0 rounded-lg px-2.5 py-1 text-base font-bold ${
+                    className={`shrink-0 rounded-md px-2.5 py-1 text-base font-semibold tabular-nums ${
                       m.rollData.isCritSuccess
-                        ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                        ? "bg-[#1a2e23] text-[#6bd597] ring-1 ring-[#6bd597]/40"
                         : m.rollData.isCritFail
-                        ? "bg-red-500/20 text-red-300 ring-1 ring-red-500/40"
-                        : "bg-slate-800 text-slate-100"
+                        ? "bg-[#2e171d] text-[#f28c96] ring-1 ring-[#e44451]/40"
+                        : "bg-[#221f27] text-[#f8eaca]"
                     }`}
                   >
                     {m.rollData.total}
@@ -113,7 +117,7 @@ export function ChatPanel() {
                 </div>
               </div>
             ) : (
-              <div className="text-slate-200 whitespace-pre-wrap break-words">{m.content}</div>
+              <div className="text-[#f8eaca]/90 whitespace-pre-wrap break-words">{m.content}</div>
             )}
           </div>
         ))}
