@@ -4,6 +4,7 @@ import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
+import { ActorStatsSchema } from "@vtt/shared";
 import { config } from "../env.js";
 import * as schema from "./schema.js";
 
@@ -246,10 +247,118 @@ export function initDatabase(): { campaignId: string } {
     })
     .run();
 
+  // Seed a starter PC sheet and a Goblin monster template so Step 2 works out of the box
+  const warriorActorId = nanoid(10);
+  const goblinTemplateId = nanoid(10);
+
+  db.insert(schema.actors)
+    .values({
+      id: warriorActorId,
+      campaignId,
+      kind: "pc",
+      isTemplate: false,
+      name: "Воин",
+      ownerUserId: null,
+      visibility: "public",
+      statsJson: JSON.stringify(
+        ActorStatsSchema.parse({
+          subtitle: "Человек, Воин 3 ур.",
+          level: 3,
+          proficiencyBonus: 2,
+          ac: 16,
+          speed: 30,
+          hp: { current: 34, max: 34, temp: 0 },
+          abilities: { str: 16, dex: 12, con: 15, int: 10, wis: 11, cha: 9 },
+          savingThrows: { str: true, con: true },
+          skills: { athletics: "prof", intimidation: "prof", perception: "prof" },
+          actions: [
+            {
+              id: "act_sword",
+              name: "Длинный меч",
+              attackBonus: 5,
+              damageFormula: "1d8+3",
+              damageType: "рубящий",
+              range: "5 фт.",
+              description: "Универсальное (1d10).",
+            },
+            {
+              id: "act_javelin",
+              name: "Метательное копьё",
+              attackBonus: 5,
+              damageFormula: "1d6+3",
+              damageType: "колющий",
+              range: "30/120 фт.",
+              description: "",
+            },
+          ],
+          inventory: [
+            { id: "it_1", name: "Кольчуга", quantity: 1, weight: 55, notes: "КД 16" },
+            { id: "it_2", name: "Длинный меч", quantity: 1, weight: 3, notes: "" },
+            { id: "it_3", name: "Зелье лечения", quantity: 2, weight: 0.5, notes: "2d4+2 HP" },
+          ],
+          coins: { cp: 0, sp: 15, ep: 0, gp: 42, pp: 0 },
+          notes: "Демонстрационный лист героя. Можно редактировать или дублировать.",
+          gmNotes: "",
+        })
+      ),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+
+  db.insert(schema.actors)
+    .values({
+      id: goblinTemplateId,
+      campaignId,
+      kind: "monster",
+      isTemplate: true,
+      name: "Гоблин",
+      ownerUserId: null,
+      visibility: "hidden",
+      statsJson: JSON.stringify(
+        ActorStatsSchema.parse({
+          subtitle: "Маленький гуманоид (гоблиноид), ПО 1/4",
+          level: 0,
+          proficiencyBonus: 2,
+          ac: 15,
+          speed: 30,
+          hp: { current: 7, max: 7, temp: 0 },
+          abilities: { str: 8, dex: 14, con: 10, int: 10, wis: 8, cha: 8 },
+          skills: { stealth: "expertise" },
+          actions: [
+            {
+              id: "gob_scim",
+              name: "Скимитар",
+              attackBonus: 4,
+              damageFormula: "1d6+2",
+              damageType: "рубящий",
+              range: "5 фт.",
+              description: "",
+            },
+            {
+              id: "gob_bow",
+              name: "Короткий лук",
+              attackBonus: 4,
+              damageFormula: "1d6+2",
+              damageType: "колющий",
+              range: "80/320 фт.",
+              description: "",
+            },
+          ],
+          gmNotes: "Ловкий побег: может совершать Отход или Засаду бонусным действием.",
+        })
+      ),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+
   // Seed a couple of starter tokens so the map feels alive immediately
   const starterTokens = [
     {
       name: "Воин",
+      actorId: warriorActorId,
+      linkActorHp: true,
       color: "#3b82f6",
       x: 525,
       y: 665,
@@ -260,6 +369,8 @@ export function initDatabase(): { campaignId: string } {
     },
     {
       name: "Маг",
+      actorId: null,
+      linkActorHp: false,
       color: "#a855f7",
       x: 455,
       y: 735,
@@ -270,6 +381,8 @@ export function initDatabase(): { campaignId: string } {
     },
     {
       name: "Гоблин 1",
+      actorId: goblinTemplateId,
+      linkActorHp: false,
       color: "#22c55e",
       x: 945,
       y: 595,
@@ -280,6 +393,8 @@ export function initDatabase(): { campaignId: string } {
     },
     {
       name: "Засада (скрыто)",
+      actorId: null,
+      linkActorHp: false,
       color: "#ef4444",
       x: 1085,
       y: 735,
@@ -295,6 +410,7 @@ export function initDatabase(): { campaignId: string } {
       .values({
         id: nanoid(10),
         sceneId,
+        actorId: t.actorId,
         layer: "tokens",
         name: t.name,
         color: t.color,
@@ -305,7 +421,7 @@ export function initDatabase(): { campaignId: string } {
         rotation: 0,
         hidden: t.hidden,
         locked: false,
-        linkActorHp: false,
+        linkActorHp: t.linkActorHp,
         hpCurrent: t.hpCurrent,
         hpMax: t.hpMax,
         hpTemp: 0,

@@ -1,5 +1,9 @@
 import {
+  ActorStatsSchema,
   computeHealthStatus,
+  type Actor,
+  type ActorKind,
+  type ActorVisibility,
   type BarMode,
   type ChatMessage,
   type ChatVisibility,
@@ -19,6 +23,7 @@ import type * as schema from "./db/schema.js";
 
 type SceneRow = typeof schema.scenes.$inferSelect;
 type TokenRow = typeof schema.tokens.$inferSelect;
+type ActorRow = typeof schema.actors.$inferSelect;
 type WallRow = typeof schema.walls.$inferSelect;
 type EncounterRow = typeof schema.encounters.$inferSelect;
 type ChatRow = typeof schema.chatMessages.$inferSelect;
@@ -73,6 +78,52 @@ function parseJsonArray<T>(raw: string): T[] {
   } catch {
     return [];
   }
+}
+
+export function canEditActor(actor: ActorRow, user: { id: string; role: string }): boolean {
+  if (user.role === "dm") return true;
+  if (actor.isTemplate) return false;
+  return actor.ownerUserId === user.id;
+}
+
+export function projectActorForRole(
+  row: ActorRow,
+  user: { id: string; role: string }
+): Actor | null {
+  const isDm = user.role === "dm";
+  const isOwner = row.ownerUserId === user.id;
+  if (!isDm && !isOwner) {
+    if (row.isTemplate || row.visibility === "hidden" || row.kind === "monster") {
+      return null;
+    }
+  }
+
+  let parsedStats;
+  try {
+    parsedStats = ActorStatsSchema.parse(JSON.parse(row.statsJson || "{}"));
+  } catch {
+    parsedStats = ActorStatsSchema.parse({});
+  }
+
+  // Always strip DM notes for non-DM viewers
+  if (!isDm) {
+    parsedStats = { ...parsedStats, gmNotes: "" };
+  }
+
+  return {
+    id: row.id,
+    campaignId: row.campaignId,
+    kind: row.kind as ActorKind,
+    isTemplate: row.isTemplate,
+    name: row.name,
+    ownerUserId: row.ownerUserId,
+    defaultTokenAssetId: row.defaultTokenAssetId,
+    defaultTokenUrl: toAssetUrl(row.defaultTokenAssetId),
+    visibility: row.visibility as ActorVisibility,
+    stats: parsedStats,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
 }
 
 export function canControlToken(token: TokenRow, user: { id: string; role: string }): boolean {

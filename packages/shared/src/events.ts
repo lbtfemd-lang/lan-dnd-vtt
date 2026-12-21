@@ -1,10 +1,18 @@
 import { z } from "zod";
 import {
+  ActorKindSchema,
+  ActorStatsSchema,
+  ActorVisibilitySchema,
+  type Actor,
+  type ActorStats,
+} from "./dnd.js";
+import {
   BarModeSchema,
   CampaignPublicSchema,
   ChatMessageSchema,
   ChatVisibilitySchema,
   DrawingSchema,
+  EncounterEntrySchema,
   EncounterSchema,
   GridUnitSchema,
   SceneSchema,
@@ -17,6 +25,7 @@ import {
   type ChatMessage,
   type Drawing,
   type Encounter,
+  type EncounterEntry,
   type Scene,
   type Token,
   type UserPublic,
@@ -110,8 +119,49 @@ export const TokenUpdatePayloadSchema = z.object({
   hpMax: z.number().int().nullable().optional(),
   hpTemp: z.number().int().nullable().optional(),
   conditions: z.array(z.string()).optional(),
+  moveUsedCells: z.number().min(0).optional(),
   barMode: BarModeSchema.optional(),
   controlledByUserIds: z.array(z.string()).optional(),
+});
+
+export const ActorCreatePayloadSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  kind: ActorKindSchema.default("pc"),
+  isTemplate: z.boolean().default(false),
+  ownerUserId: z.string().nullable().optional(),
+  visibility: ActorVisibilitySchema.optional(),
+  defaultTokenAssetId: z.string().nullable().optional(),
+  stats: ActorStatsSchema.optional(),
+});
+
+export const ActorUpdatePayloadSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(64).optional(),
+  kind: ActorKindSchema.optional(),
+  isTemplate: z.boolean().optional(),
+  ownerUserId: z.string().nullable().optional(),
+  visibility: ActorVisibilitySchema.optional(),
+  defaultTokenAssetId: z.string().nullable().optional(),
+  stats: ActorStatsSchema.optional(),
+});
+
+export const ActorSpawnTokenPayloadSchema = z.object({
+  actorId: z.string(),
+  sceneId: z.string(),
+  x: z.number(),
+  y: z.number(),
+  hidden: z.boolean().default(false),
+  name: z.string().trim().min(1).max(64).optional(),
+});
+
+export const EncounterUpsertEntryPayloadSchema = z.object({
+  sceneId: z.string(),
+  entry: EncounterEntrySchema,
+});
+
+export const EncounterRollInitiativePayloadSchema = z.object({
+  sceneId: z.string(),
+  entryIds: z.array(z.string()).optional(),
 });
 
 export const TokenDamagePayloadSchema = z.object({
@@ -159,6 +209,7 @@ export type SessionSnapshot = {
   scenes: Scene[];
   activeScene: Scene | null;
   tokens: Token[];
+  actors: Actor[];
   walls: Wall[];
   drawings: Drawing[];
   encounter: Encounter | null;
@@ -203,6 +254,54 @@ export interface ClientToServerEvents {
     payload: { id: string },
     ack: (res: AckResponse<{ id: string }>) => void
   ) => void;
+  "actor:create": (
+    payload: z.infer<typeof ActorCreatePayloadSchema>,
+    ack: (res: AckResponse<Actor>) => void
+  ) => void;
+  "actor:update": (
+    payload: z.infer<typeof ActorUpdatePayloadSchema>,
+    ack: (res: AckResponse<Actor>) => void
+  ) => void;
+  "actor:duplicate": (
+    payload: { id: string; asInstance?: boolean },
+    ack: (res: AckResponse<Actor>) => void
+  ) => void;
+  "actor:delete": (
+    payload: { id: string },
+    ack: (res: AckResponse<{ id: string }>) => void
+  ) => void;
+  "actor:spawnToken": (
+    payload: z.infer<typeof ActorSpawnTokenPayloadSchema>,
+    ack: (res: AckResponse<Token>) => void
+  ) => void;
+  "encounter:start": (
+    payload: { sceneId: string },
+    ack: (res: AckResponse<Encounter>) => void
+  ) => void;
+  "encounter:end": (
+    payload: { sceneId: string },
+    ack: (res: AckResponse<{ sceneId: string }>) => void
+  ) => void;
+  "encounter:nextTurn": (
+    payload: { sceneId: string },
+    ack: (res: AckResponse<Encounter>) => void
+  ) => void;
+  "encounter:prevTurn": (
+    payload: { sceneId: string },
+    ack: (res: AckResponse<Encounter>) => void
+  ) => void;
+  "encounter:upsertEntry": (
+    payload: { sceneId: string; entry: EncounterEntry },
+    ack: (res: AckResponse<Encounter>) => void
+  ) => void;
+  "encounter:removeEntry": (
+    payload: { sceneId: string; entryId: string },
+    ack: (res: AckResponse<Encounter>) => void
+  ) => void;
+  "encounter:rollInitiative": (
+    payload: { sceneId: string; entryIds?: string[] },
+    ack: (res: AckResponse<Encounter>) => void
+  ) => void;
   "chat:send": (
     payload: z.infer<typeof ChatSendPayloadSchema>,
     ack: (res: AckResponse<ChatMessage>) => void
@@ -230,6 +329,9 @@ export interface ServerToClientEvents {
   "token:previewMoved": (payload: { id: string; x: number; y: number; userId: string }) => void;
   "token:updated": (token: Token) => void;
   "token:deleted": (payload: { id: string }) => void;
+  "actor:created": (actor: Actor) => void;
+  "actor:updated": (actor: Actor) => void;
+  "actor:deleted": (payload: { id: string }) => void;
   "wall:upserted": (wall: Wall) => void;
   "wall:deleted": (payload: { id: string }) => void;
   "drawing:created": (drawing: Drawing) => void;
@@ -241,3 +343,5 @@ export interface ServerToClientEvents {
   "toast:error": (message: string) => void;
   "toast:info": (message: string) => void;
 }
+
+export type { ActorStats };

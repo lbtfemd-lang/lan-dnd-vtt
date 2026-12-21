@@ -3,11 +3,17 @@ import type { Server, Socket } from "socket.io";
 import { asc, desc, eq } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
+  ActorCreatePayloadSchema,
+  ActorSpawnTokenPayloadSchema,
+  ActorStatsSchema,
+  ActorUpdatePayloadSchema,
   AuthJoinPayloadSchema,
   CameraPingPayloadSchema,
   CampaignSettingsSchema,
   ChatSendPayloadSchema,
   DiceRollPayloadSchema,
+  EncounterRollInitiativePayloadSchema,
+  EncounterUpsertEntryPayloadSchema,
   SceneCreatePayloadSchema,
   SceneUpdatePayloadSchema,
   TokenCreatePayloadSchema,
@@ -15,10 +21,14 @@ import {
   TokenMovePayloadSchema,
   TokenPreviewMovePayloadSchema,
   TokenUpdatePayloadSchema,
+  actorInitiativeModifier,
+  createDefaultActorStats,
   evaluateDiceRoll,
+  measureDistanceCells,
   snapPointToGrid,
   type ChatMessage,
   type ClientToServerEvents,
+  type EncounterEntry,
   type ServerToClientEvents,
   type SessionSnapshot,
   type UserPublic,
@@ -28,6 +38,8 @@ import { db, hashSecret } from "./db/index.js";
 import * as schema from "./db/schema.js";
 import {
   canControlToken,
+  canEditActor,
+  projectActorForRole,
   projectChatMessageForRole,
   projectEncounterForRole,
   projectTokenForRole,
@@ -57,6 +69,23 @@ const DEFAULT_COLORS = [
 
 type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+
+function sortEncounterEntries(entries: EncounterEntry[]): EncounterEntry[] {
+  return [...entries].sort((a, b) => {
+    if (b.initiative !== a.initiative) return b.initiative - a.initiative;
+    if (b.tieBreaker !== a.tieBreaker) return b.tieBreaker - a.tieBreaker;
+    return a.name.localeCompare(b.name, "ru");
+  });
+}
+
+function parseEntries(raw: string): EncounterEntry[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as EncounterEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function registerSocketHandlers(io: TypedIO, campaignId: string) {
   const socketSessions = new Map<string, SocketSession>();
@@ -93,6 +122,15 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
     return map;
   };
 
+  const getCampaignSettings = () => {
+    const campaign = db
+      .select()
+      .from(schema.campaigns)
+      .where(eq(schema.campaigns.id, campaignId))
+      .get();
+    return CampaignSettingsSchema.parse(campaign ? JSON.parse(campaign.settingsJson) : {});
+  };
+
   const buildSceneBundle = (sceneId: string, viewer: { id: string; role: string }) => {
     const sceneRow = db.select().from(schema.scenes).where(eq(schema.scenes.id, sceneId)).get();
     if (!sceneRow) return null;
@@ -126,10 +164,44 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       if (projected) {
         io.to(sockId).emit(event, projected);
       } else if (event === "token:updated") {
-        // Hide token on player client if DM just switched it to hidden
         io.to(sockId).emit("token:deleted", { id: row.id });
       }
     }
+  };
+
+  const emitActorToCampaign = (
+    event: "actor:created" | "actor:updated",
+    row: typeof schema.actors.$inferSelect
+  ) => {
+    for (const [sockId, sess] of socketSessions.entries()) {
+      const projected = projectActorForRole(row, { id: sess.userId, role: sess.role });
+      if (projected) {
+        io.to(sockId).emit(event, projected);
+      } else if (event === "actor:updated") {
+        io.to(sockId).emit("actor:deleted", { id: row.id });
+      }
+    }
+  };
+
+  const emitEncounterToScene = (sceneId: string) => {
+    const row = db
+      .select()
+      .from(schema.encounters)
+      .where(eq(schema.encounters.sceneId, sceneId))
+      .get();
+    for (const [sockId, sess] of socketSessions.entries()) {
+      if (sess.sceneId !== sceneId) continue;
+      io.to(sockId).emit("encounter:updated", projectEncounterForRole(row, sess.role));
+    }
+  };
+
+  const resetMoveForEntry = (entry: EncounterEntry | undefined) => {
+    if (!entry?.tokenId) return;
+    const tok = db.select().from(schema.tokens).where(eq(schema.tokens.id, entry.tokenId)).get();
+    if (!tok) return;
+    db.update(schema.tokens).set({ moveUsedCells: 0 }).where(eq(schema.tokens.id, tok.id)).run();
+    const updated = db.select().from(schema.tokens).where(eq(schema.tokens.id, tok.id)).get()!;
+    emitTokenToScene("token:updated", updated);
   };
 
   const emitChatToAllowed = (row: typeof schema.chatMessages.$inferSelect) => {
@@ -175,6 +247,66 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
     return saved;
   };
 
+  const syncLinkedActorHpFromToken = (tokenRow: typeof schema.tokens.$inferSelect) => {
+    if (!tokenRow.linkActorHp || !tokenRow.actorId) return;
+    const actorRow = db
+      .select()
+      .from(schema.actors)
+      .where(eq(schema.actors.id, tokenRow.actorId))
+      .get();
+    if (!actorRow) return;
+    let stats;
+    try {
+      stats = ActorStatsSchema.parse(JSON.parse(actorRow.statsJson || "{}"));
+    } catch {
+      stats = ActorStatsSchema.parse({});
+    }
+    const nextStats = {
+      ...stats,
+      hp: {
+        current: tokenRow.hpCurrent ?? stats.hp.current,
+        max: tokenRow.hpMax ?? stats.hp.max,
+        temp: tokenRow.hpTemp ?? stats.hp.temp,
+      },
+    };
+    db.update(schema.actors)
+      .set({ statsJson: JSON.stringify(nextStats), updatedAt: Date.now() })
+      .where(eq(schema.actors.id, actorRow.id))
+      .run();
+    const updatedActor = db
+      .select()
+      .from(schema.actors)
+      .where(eq(schema.actors.id, actorRow.id))
+      .get()!;
+    emitActorToCampaign("actor:updated", updatedActor);
+  };
+
+  const ensureEncounterRow = (sceneId: string) => {
+    let row = db
+      .select()
+      .from(schema.encounters)
+      .where(eq(schema.encounters.sceneId, sceneId))
+      .get();
+    if (!row) {
+      db.insert(schema.encounters)
+        .values({
+          id: nanoid(10),
+          sceneId,
+          active: false,
+          round: 1,
+          turnIndex: 0,
+          entriesJson: "[]",
+        })
+        .run();
+      row = db
+        .select()
+        .from(schema.encounters)
+        .where(eq(schema.encounters.sceneId, sceneId))
+        .get()!;
+    }
+    return row;
+  };
+
   io.on("connection", (socket: TypedSocket) => {
     socket.on("auth:join", (rawPayload, ack) => {
       const parsed = AuthJoinPayloadSchema.safeParse(rawPayload);
@@ -198,7 +330,6 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         }
       }
 
-      // Restore existing user by sessionToken if present
       let userRow: typeof schema.users.$inferSelect | undefined;
       if (payload.sessionToken) {
         const tokenHash = hashSecret(payload.sessionToken);
@@ -252,7 +383,6 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       const activeSceneId =
         userRow.activeSceneId ?? campaign.activeSceneId ?? sceneRows[0]?.id ?? null;
 
-      // Join rooms
       socket.join(`campaign:${campaignId}`);
       socket.join(`user:${userRow.id}`);
       if (userRow.role === "dm") {
@@ -274,6 +404,16 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       const bundle = activeSceneId
         ? buildSceneBundle(activeSceneId, { id: userRow.id, role: userRow.role })
         : null;
+
+      const actorRows = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.campaignId, campaignId))
+        .orderBy(asc(schema.actors.name))
+        .all();
+      const actors = actorRows
+        .map((a) => projectActorForRole(a, { id: userRow.id, role: userRow.role }))
+        .filter((a): a is NonNullable<typeof a> => a !== null);
 
       const authors = getAuthorMap();
       const recentChatRows = db
@@ -317,6 +457,7 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         scenes: sceneRows.map(toScene),
         activeScene: bundle?.scene ?? null,
         tokens: bundle?.tokens ?? [],
+        actors,
         walls: bundle?.walls ?? [],
         drawings: [],
         encounter: bundle?.encounter ?? null,
@@ -506,21 +647,43 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       const scene = db.select().from(schema.scenes).where(eq(schema.scenes.id, row.sceneId)).get();
       let nextX = parsed.data.x;
       let nextY = parsed.data.y;
-      if (scene && parsed.data.snap) {
-        const snapped = snapPointToGrid(
-          nextX,
-          nextY,
+      let nextMoveUsed = row.moveUsedCells;
+
+      if (scene) {
+        if (parsed.data.snap) {
+          const snapped = snapPointToGrid(
+            nextX,
+            nextY,
+            scene.gridSize,
+            scene.gridOffsetX,
+            scene.gridOffsetY,
+            row.widthCells,
+            row.heightCells
+          );
+          nextX = snapped.x;
+          nextY = snapped.y;
+        }
+        const settings = getCampaignSettings();
+        const movedCells = measureDistanceCells(
+          { x: row.x, y: row.y },
+          { x: nextX, y: nextY },
           scene.gridSize,
-          scene.gridOffsetX,
-          scene.gridOffsetY,
-          row.widthCells,
-          row.heightCells
+          settings.diagonalRule
         );
-        nextX = snapped.x;
-        nextY = snapped.y;
+        const enc = db
+          .select()
+          .from(schema.encounters)
+          .where(eq(schema.encounters.sceneId, row.sceneId))
+          .get();
+        if (enc?.active) {
+          nextMoveUsed = Number((row.moveUsedCells + movedCells).toFixed(1));
+        }
       }
 
-      db.update(schema.tokens).set({ x: nextX, y: nextY }).where(eq(schema.tokens.id, row.id)).run();
+      db.update(schema.tokens)
+        .set({ x: nextX, y: nextY, moveUsedCells: nextMoveUsed })
+        .where(eq(schema.tokens.id, row.id))
+        .run();
       const updated = db.select().from(schema.tokens).where(eq(schema.tokens.id, row.id)).get()!;
       emitTokenToScene("token:updated", updated);
 
@@ -551,6 +714,9 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
         .run();
 
       const updated = db.select().from(schema.tokens).where(eq(schema.tokens.id, id)).get()!;
+      if (rest.hpCurrent !== undefined || rest.hpMax !== undefined || rest.hpTemp !== undefined) {
+        syncLinkedActorHpFromToken(updated);
+      }
       emitTokenToScene("token:updated", updated);
       const projected = projectTokenForRole(updated, { id: sess.userId, role: sess.role })!;
       return ack({ ok: true, data: projected });
@@ -572,6 +738,7 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
 
       db.update(schema.tokens).set({ hpCurrent: next }).where(eq(schema.tokens.id, row.id)).run();
       const updated = db.select().from(schema.tokens).where(eq(schema.tokens.id, row.id)).get()!;
+      syncLinkedActorHpFromToken(updated);
       emitTokenToScene("token:updated", updated);
       const projected = projectTokenForRole(updated, { id: sess.userId, role: sess.role })!;
       return ack({ ok: true, data: projected });
@@ -589,6 +756,472 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       return ack({ ok: true, data: { id: row.id } });
     });
 
+    // === Actors (Character Sheets & Monster Templates) ===
+
+    socket.on("actor:create", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const parsed = ActorCreatePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные листа" });
+
+      const d = parsed.data;
+      if (sess.role !== "dm" && (d.isTemplate || d.kind === "monster")) {
+        return ack({ ok: false, error: "Только ДМ может создавать монстров и шаблоны" });
+      }
+
+      const now = Date.now();
+      const id = nanoid(10);
+      const stats = d.stats ?? createDefaultActorStats(d.kind);
+      const visibility =
+        d.visibility ?? (d.kind === "pc" ? "public" : "hidden");
+
+      db.insert(schema.actors)
+        .values({
+          id,
+          campaignId,
+          kind: d.kind,
+          isTemplate: d.isTemplate,
+          name: d.name,
+          ownerUserId: sess.role === "dm" ? (d.ownerUserId ?? null) : sess.userId,
+          defaultTokenAssetId: d.defaultTokenAssetId ?? null,
+          visibility,
+          statsJson: JSON.stringify(stats),
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const saved = db.select().from(schema.actors).where(eq(schema.actors.id, id)).get()!;
+      emitActorToCampaign("actor:created", saved);
+      const projected = projectActorForRole(saved, { id: sess.userId, role: sess.role })!;
+      return ack({ ok: true, data: projected });
+    });
+
+    socket.on("actor:update", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const parsed = ActorUpdatePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные листа" });
+
+      const row = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.id, parsed.data.id))
+        .get();
+      if (!row) return ack({ ok: false, error: "Лист не найден" });
+      if (!canEditActor(row, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав редактировать этот лист" });
+      }
+
+      const { id, stats, ...rest } = parsed.data;
+      let nextStatsJson: string | undefined;
+      if (stats) {
+        // Players cannot overwrite gmNotes
+        let finalStats = stats;
+        if (sess.role !== "dm") {
+          let prevGmNotes = "";
+          try {
+            prevGmNotes = ActorStatsSchema.parse(JSON.parse(row.statsJson || "{}")).gmNotes;
+          } catch {
+            prevGmNotes = "";
+          }
+          finalStats = { ...stats, gmNotes: prevGmNotes };
+        }
+        nextStatsJson = JSON.stringify(finalStats);
+      }
+
+      db.update(schema.actors)
+        .set({
+          ...(rest.name !== undefined ? { name: rest.name } : {}),
+          ...(rest.defaultTokenAssetId !== undefined
+            ? { defaultTokenAssetId: rest.defaultTokenAssetId }
+            : {}),
+          ...(sess.role === "dm"
+            ? {
+                ...(rest.kind !== undefined ? { kind: rest.kind } : {}),
+                ...(rest.isTemplate !== undefined ? { isTemplate: rest.isTemplate } : {}),
+                ...(rest.ownerUserId !== undefined ? { ownerUserId: rest.ownerUserId } : {}),
+                ...(rest.visibility !== undefined ? { visibility: rest.visibility } : {}),
+              }
+            : {}),
+          ...(nextStatsJson !== undefined ? { statsJson: nextStatsJson } : {}),
+          updatedAt: Date.now(),
+        })
+        .where(eq(schema.actors.id, id))
+        .run();
+
+      const updated = db.select().from(schema.actors).where(eq(schema.actors.id, id)).get()!;
+      emitActorToCampaign("actor:updated", updated);
+
+      // Sync HP to linked tokens
+      if (stats) {
+        const linkedTokens = db
+          .select()
+          .from(schema.tokens)
+          .where(eq(schema.tokens.actorId, id))
+          .all();
+        for (const t of linkedTokens) {
+          if (!t.linkActorHp) continue;
+          db.update(schema.tokens)
+            .set({
+              hpCurrent: stats.hp.current,
+              hpMax: stats.hp.max,
+              hpTemp: stats.hp.temp,
+            })
+            .where(eq(schema.tokens.id, t.id))
+            .run();
+          const upTok = db.select().from(schema.tokens).where(eq(schema.tokens.id, t.id)).get()!;
+          emitTokenToScene("token:updated", upTok);
+        }
+      }
+
+      const projected = projectActorForRole(updated, { id: sess.userId, role: sess.role })!;
+      return ack({ ok: true, data: projected });
+    });
+
+    socket.on("actor:duplicate", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может дублировать листы" });
+      }
+      const source = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.id, payload.id))
+        .get();
+      if (!source) return ack({ ok: false, error: "Лист не найден" });
+      const now = Date.now();
+      const id = nanoid(10);
+      db.insert(schema.actors)
+        .values({
+          id,
+          campaignId,
+          kind: source.kind,
+          isTemplate: payload.asInstance ? false : source.isTemplate,
+          name: `${source.name} (копия)`,
+          ownerUserId: source.ownerUserId,
+          defaultTokenAssetId: source.defaultTokenAssetId,
+          visibility: source.visibility,
+          statsJson: source.statsJson,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+      const saved = db.select().from(schema.actors).where(eq(schema.actors.id, id)).get()!;
+      emitActorToCampaign("actor:created", saved);
+      return ack({ ok: true, data: projectActorForRole(saved, { id: sess.userId, role: sess.role })! });
+    });
+
+    socket.on("actor:delete", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess) return ack({ ok: false, error: "Не авторизован" });
+      const row = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.id, payload.id))
+        .get();
+      if (!row) return ack({ ok: false, error: "Лист не найден" });
+      if (!canEditActor(row, { id: sess.userId, role: sess.role })) {
+        return ack({ ok: false, error: "Нет прав удалить этот лист" });
+      }
+      db.delete(schema.actors).where(eq(schema.actors.id, row.id)).run();
+      io.to(`campaign:${campaignId}`).emit("actor:deleted", { id: row.id });
+      return ack({ ok: true, data: { id: row.id } });
+    });
+
+    socket.on("actor:spawnToken", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может выставлять токены на карту" });
+      }
+      const parsed = ActorSpawnTokenPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные спавна" });
+
+      const actor = db
+        .select()
+        .from(schema.actors)
+        .where(eq(schema.actors.id, parsed.data.actorId))
+        .get();
+      if (!actor) return ack({ ok: false, error: "Лист не найден" });
+
+      const scene = db
+        .select()
+        .from(schema.scenes)
+        .where(eq(schema.scenes.id, parsed.data.sceneId))
+        .get();
+      if (!scene) return ack({ ok: false, error: "Сцена не найдена" });
+
+      let stats;
+      try {
+        stats = ActorStatsSchema.parse(JSON.parse(actor.statsJson || "{}"));
+      } catch {
+        stats = ActorStatsSchema.parse({});
+      }
+
+      const snapped = snapPointToGrid(
+        parsed.data.x,
+        parsed.data.y,
+        scene.gridSize,
+        scene.gridOffsetX,
+        scene.gridOffsetY
+      );
+
+      const settings = getCampaignSettings();
+      const id = nanoid(10);
+      const isPc = actor.kind === "pc" && !actor.isTemplate;
+      const color =
+        actor.kind === "pc" ? "#3b82f6" : actor.kind === "npc" ? "#eab308" : "#22c55e";
+
+      // Auto-number copies of monster templates (e.g. Гоблин 2, Гоблин 3)
+      let tokenName = parsed.data.name ?? actor.name;
+      if (!parsed.data.name && actor.isTemplate) {
+        const sameTokens = db
+          .select()
+          .from(schema.tokens)
+          .where(eq(schema.tokens.sceneId, scene.id))
+          .all()
+          .filter((t) => t.name.startsWith(actor.name));
+        tokenName = `${actor.name} ${sameTokens.length + 1}`;
+      }
+
+      db.insert(schema.tokens)
+        .values({
+          id,
+          sceneId: scene.id,
+          actorId: actor.id,
+          layer: "tokens",
+          name: tokenName,
+          assetId: actor.defaultTokenAssetId,
+          color,
+          x: snapped.x,
+          y: snapped.y,
+          widthCells: 1,
+          heightCells: 1,
+          hidden: parsed.data.hidden,
+          linkActorHp: isPc,
+          hpCurrent: stats.hp.max,
+          hpMax: stats.hp.max,
+          hpTemp: stats.hp.temp,
+          visionRange: stats.vision.range,
+          darkvisionRange: stats.vision.darkvision,
+          lightBrightRange: stats.vision.lightBright,
+          lightDimRange: stats.vision.lightDim,
+          barMode: isPc ? "public_exact" : settings.defaultEnemyBarMode,
+          controlledByUserIdsJson: JSON.stringify(actor.ownerUserId ? [actor.ownerUserId] : []),
+          createdAt: Date.now(),
+        })
+        .run();
+
+      const saved = db.select().from(schema.tokens).where(eq(schema.tokens.id, id)).get()!;
+      emitTokenToScene("token:created", saved);
+      return ack({
+        ok: true,
+        data: projectTokenForRole(saved, { id: sess.userId, role: sess.role })!,
+      });
+    });
+
+    // === Encounter / Initiative Tracker ===
+
+    socket.on("encounter:start", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может начать бой" });
+      }
+      const row = ensureEncounterRow(payload.sceneId);
+      const entries = sortEncounterEntries(parseEntries(row.entriesJson));
+      db.update(schema.encounters)
+        .set({ active: true, round: Math.max(1, row.round), turnIndex: 0, entriesJson: JSON.stringify(entries) })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      resetMoveForEntry(entries[0]);
+      emitEncounterToScene(payload.sceneId);
+      const updated = db.select().from(schema.encounters).where(eq(schema.encounters.id, row.id)).get()!;
+      return ack({ ok: true, data: projectEncounterForRole(updated, sess.role)! });
+    });
+
+    socket.on("encounter:end", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может завершить бой" });
+      }
+      const row = ensureEncounterRow(payload.sceneId);
+      db.update(schema.encounters)
+        .set({ active: false, round: 1, turnIndex: 0 })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      // Reset moveUsedCells on all tokens of the scene
+      const sceneTokens = db
+        .select()
+        .from(schema.tokens)
+        .where(eq(schema.tokens.sceneId, payload.sceneId))
+        .all();
+      for (const t of sceneTokens) {
+        if (t.moveUsedCells !== 0) {
+          db.update(schema.tokens).set({ moveUsedCells: 0 }).where(eq(schema.tokens.id, t.id)).run();
+          emitTokenToScene(
+            "token:updated",
+            db.select().from(schema.tokens).where(eq(schema.tokens.id, t.id)).get()!
+          );
+        }
+      }
+      emitEncounterToScene(payload.sceneId);
+      return ack({ ok: true, data: { sceneId: payload.sceneId } });
+    });
+
+    socket.on("encounter:nextTurn", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может переключать ход" });
+      }
+      const row = ensureEncounterRow(payload.sceneId);
+      const entries = parseEntries(row.entriesJson);
+      if (entries.length === 0) {
+        return ack({ ok: false, error: "Нет участников в бою" });
+      }
+
+      let round = row.round;
+      let turnIndex = row.turnIndex;
+      for (let i = 0; i < entries.length; i++) {
+        turnIndex += 1;
+        if (turnIndex >= entries.length) {
+          turnIndex = 0;
+          round += 1;
+        }
+        if (!entries[turnIndex]?.defeated) break;
+      }
+
+      db.update(schema.encounters)
+        .set({ active: true, round, turnIndex })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      resetMoveForEntry(entries[turnIndex]);
+      emitEncounterToScene(payload.sceneId);
+      const updated = db.select().from(schema.encounters).where(eq(schema.encounters.id, row.id)).get()!;
+      return ack({ ok: true, data: projectEncounterForRole(updated, sess.role)! });
+    });
+
+    socket.on("encounter:prevTurn", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может переключать ход" });
+      }
+      const row = ensureEncounterRow(payload.sceneId);
+      const entries = parseEntries(row.entriesJson);
+      if (entries.length === 0) {
+        return ack({ ok: false, error: "Нет участников в бою" });
+      }
+
+      let round = row.round;
+      let turnIndex = row.turnIndex - 1;
+      if (turnIndex < 0) {
+        turnIndex = entries.length - 1;
+        round = Math.max(1, round - 1);
+      }
+
+      db.update(schema.encounters)
+        .set({ active: true, round, turnIndex })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      resetMoveForEntry(entries[turnIndex]);
+      emitEncounterToScene(payload.sceneId);
+      const updated = db.select().from(schema.encounters).where(eq(schema.encounters.id, row.id)).get()!;
+      return ack({ ok: true, data: projectEncounterForRole(updated, sess.role)! });
+    });
+
+    socket.on("encounter:upsertEntry", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может менять список боя" });
+      }
+      const parsed = EncounterUpsertEntryPayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные участника" });
+
+      const { sceneId, entry } = parsed.data;
+      const row = ensureEncounterRow(sceneId);
+      const entries = parseEntries(row.entriesJson);
+      const activeId = entries[row.turnIndex]?.id ?? null;
+
+      const idx = entries.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) {
+        entries[idx] = entry;
+      } else {
+        entries.push(entry);
+      }
+      const sorted = sortEncounterEntries(entries);
+      let nextTurnIndex = activeId ? sorted.findIndex((e) => e.id === activeId) : 0;
+      if (nextTurnIndex < 0) nextTurnIndex = 0;
+
+      db.update(schema.encounters)
+        .set({ entriesJson: JSON.stringify(sorted), turnIndex: nextTurnIndex })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      emitEncounterToScene(sceneId);
+      const updated = db.select().from(schema.encounters).where(eq(schema.encounters.id, row.id)).get()!;
+      return ack({ ok: true, data: projectEncounterForRole(updated, sess.role)! });
+    });
+
+    socket.on("encounter:removeEntry", (payload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может менять список боя" });
+      }
+      const row = ensureEncounterRow(payload.sceneId);
+      const entries = parseEntries(row.entriesJson).filter((e) => e.id !== payload.entryId);
+      const nextTurnIndex = entries.length === 0 ? 0 : Math.min(row.turnIndex, entries.length - 1);
+
+      db.update(schema.encounters)
+        .set({ entriesJson: JSON.stringify(entries), turnIndex: nextTurnIndex })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      emitEncounterToScene(payload.sceneId);
+      const updated = db.select().from(schema.encounters).where(eq(schema.encounters.id, row.id)).get()!;
+      return ack({ ok: true, data: projectEncounterForRole(updated, sess.role)! });
+    });
+
+    socket.on("encounter:rollInitiative", (rawPayload, ack) => {
+      const sess = socketSessions.get(socket.id);
+      if (!sess || sess.role !== "dm") {
+        return ack({ ok: false, error: "Только ДМ может бросать инициативу всем" });
+      }
+      const parsed = EncounterRollInitiativePayloadSchema.safeParse(rawPayload);
+      if (!parsed.success) return ack({ ok: false, error: "Некорректные данные" });
+
+      const { sceneId, entryIds } = parsed.data;
+      const filterSet = entryIds ? new Set(entryIds) : null;
+      const row = ensureEncounterRow(sceneId);
+      const entries = parseEntries(row.entriesJson);
+
+      const updatedEntries = entries.map((e) => {
+        if (filterSet && !filterSet.has(e.id)) return e;
+        let mod = e.tieBreaker || 0;
+        if (e.actorId) {
+          const actorRow = db.select().from(schema.actors).where(eq(schema.actors.id, e.actorId)).get();
+          if (actorRow) {
+            try {
+              const stats = ActorStatsSchema.parse(JSON.parse(actorRow.statsJson || "{}"));
+              mod = actorInitiativeModifier(stats);
+            } catch {
+              // ignore
+            }
+          }
+        }
+        const formula = mod >= 0 ? `1d20+${mod}` : `1d20${mod}`;
+        const roll = evaluateDiceRoll(formula, `Инициатива: ${e.name}`);
+        return { ...e, initiative: roll.total, tieBreaker: mod };
+      });
+
+      const sorted = sortEncounterEntries(updatedEntries);
+      db.update(schema.encounters)
+        .set({ entriesJson: JSON.stringify(sorted), turnIndex: 0 })
+        .where(eq(schema.encounters.id, row.id))
+        .run();
+      emitEncounterToScene(sceneId);
+      const updated = db.select().from(schema.encounters).where(eq(schema.encounters.id, row.id)).get()!;
+      return ack({ ok: true, data: projectEncounterForRole(updated, sess.role)! });
+    });
+
+    // === Chat & Dice ===
+
     socket.on("chat:send", (rawPayload, ack) => {
       const sess = socketSessions.get(socket.id);
       if (!sess) return ack({ ok: false, error: "Не авторизован" });
@@ -598,7 +1231,6 @@ export function registerSocketHandlers(io: TypedIO, campaignId: string) {
       const content = parsed.data.content;
       const visibility = parsed.data.visibility;
 
-      // Support inline /r or /roll command
       const rollMatch = content.match(/^\/(?:r|roll|gmroll)\s+(.+)$/i);
       if (rollMatch && rollMatch[1]) {
         const isGmRoll = content.toLowerCase().startsWith("/gmroll");

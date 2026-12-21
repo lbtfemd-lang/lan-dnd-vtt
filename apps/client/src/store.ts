@@ -1,12 +1,18 @@
 import { create } from "zustand";
 import { io, type Socket } from "socket.io-client";
 import type {
+  Actor,
+  ActorKind,
+  ActorStats,
+  ActorVisibility,
   AssetKind,
   AssetPublic,
   CampaignPublic,
   ChatMessage,
   ChatVisibility,
   ClientToServerEvents,
+  Encounter,
+  EncounterEntry,
   Scene,
   ServerToClientEvents,
   SessionSnapshot,
@@ -16,6 +22,7 @@ import type {
 } from "@vtt/shared";
 
 export type ToolMode = "select" | "ruler" | "ping" | "pan";
+export type RightTab = "chat" | "combat" | "actors";
 
 export interface PingEffect {
   id: string;
@@ -46,13 +53,17 @@ interface VttState {
   scenes: Scene[];
   activeScene: Scene | null;
   tokens: Token[];
+  actors: Actor[];
+  encounter: Encounter | null;
   previewPositions: Record<string, { x: number; y: number }>;
   messages: ChatMessage[];
   pings: PingEffect[];
   pullRequest: PullRequest | null;
 
   tool: ToolMode;
+  rightTab: RightTab;
   selectedTokenId: string | null;
+  openActorId: string | null;
   toast: { type: "error" | "info"; text: string } | null;
 
   connectAndJoin: (params: {
@@ -63,7 +74,10 @@ interface VttState {
   }) => Promise<boolean>;
   logout: () => void;
   setTool: (tool: ToolMode) => void;
+  setRightTab: (tab: RightTab) => void;
   setSelectedTokenId: (id: string | null) => void;
+  setOpenActorId: (id: string | null) => void;
+  focusLocalCamera: (x: number, y: number) => void;
   clearToast: () => void;
   showToast: (type: "error" | "info", text: string) => void;
 
@@ -90,6 +104,35 @@ interface VttState {
   damageToken: (id: string, delta: number) => Promise<void>;
   deleteToken: (id: string) => Promise<void>;
 
+  createActor: (payload: {
+    name: string;
+    kind: ActorKind;
+    isTemplate?: boolean;
+    visibility?: ActorVisibility;
+    stats?: ActorStats;
+  }) => Promise<Actor | null>;
+  updateActor: (patch: {
+    id: string;
+    name?: string;
+    kind?: ActorKind;
+    isTemplate?: boolean;
+    ownerUserId?: string | null;
+    visibility?: ActorVisibility;
+    defaultTokenAssetId?: string | null;
+    stats?: ActorStats;
+  }) => Promise<void>;
+  duplicateActor: (id: string, asInstance?: boolean) => Promise<Actor | null>;
+  deleteActor: (id: string) => Promise<void>;
+  spawnActorToken: (actorId: string, x: number, y: number, hidden?: boolean) => Promise<void>;
+
+  startEncounter: () => Promise<void>;
+  endEncounter: () => Promise<void>;
+  nextTurn: () => Promise<void>;
+  prevTurn: () => Promise<void>;
+  upsertEncounterEntry: (entry: EncounterEntry) => Promise<void>;
+  removeEncounterEntry: (entryId: string) => Promise<void>;
+  rollAllInitiative: () => Promise<void>;
+
   pingCamera: (x: number, y: number) => void;
   pullCamera: (x: number, y: number) => void;
   uploadAsset: (file: File, kind: AssetKind) => Promise<AssetPublic | null>;
@@ -107,6 +150,8 @@ function applySnapshot(set: (partial: Partial<VttState>) => void, snap: SessionS
     scenes: snap.scenes,
     activeScene: snap.activeScene,
     tokens: snap.tokens,
+    actors: snap.actors,
+    encounter: snap.encounter,
     messages: snap.messages,
     previewPositions: {},
     selectedTokenId: null,
@@ -127,13 +172,17 @@ export const useVttStore = create<VttState>((set, get) => ({
   scenes: [],
   activeScene: null,
   tokens: [],
+  actors: [],
+  encounter: null,
   previewPositions: {},
   messages: [],
   pings: [],
   pullRequest: null,
 
   tool: "select",
+  rightTab: "chat",
   selectedTokenId: null,
+  openActorId: null,
   toast: null,
 
   showToast: (type, text) => {
@@ -165,10 +214,11 @@ export const useVttStore = create<VttState>((set, get) => ({
         }));
       });
 
-      socket.on("scene:switched", ({ scene, tokens }) => {
+      socket.on("scene:switched", ({ scene, tokens, encounter }) => {
         set({
           activeScene: scene,
           tokens,
+          encounter,
           previewPositions: {},
           selectedTokenId: null,
           pings: [],
@@ -217,6 +267,36 @@ export const useVttStore = create<VttState>((set, get) => ({
             selectedTokenId: state.selectedTokenId === id ? null : state.selectedTokenId,
           };
         });
+      });
+
+      socket.on("actor:created", (actor) => {
+        set((state) => {
+          if (state.actors.some((a) => a.id === actor.id)) {
+            return { actors: state.actors.map((a) => (a.id === actor.id ? actor : a)) };
+          }
+          return { actors: [...state.actors, actor].sort((a, b) => a.name.localeCompare(b.name, "ru")) };
+        });
+      });
+
+      socket.on("actor:updated", (actor) => {
+        set((state) => {
+          const exists = state.actors.some((a) => a.id === actor.id);
+          const next = exists
+            ? state.actors.map((a) => (a.id === actor.id ? actor : a))
+            : [...state.actors, actor];
+          return { actors: next.sort((a, b) => a.name.localeCompare(b.name, "ru")) };
+        });
+      });
+
+      socket.on("actor:deleted", ({ id }) => {
+        set((state) => ({
+          actors: state.actors.filter((a) => a.id !== id),
+          openActorId: state.openActorId === id ? null : state.openActorId,
+        }));
+      });
+
+      socket.on("encounter:updated", (encounter) => {
+        set({ encounter });
       });
 
       socket.on("chat:message", (msg) => {
@@ -282,13 +362,24 @@ export const useVttStore = create<VttState>((set, get) => ({
       scenes: [],
       activeScene: null,
       tokens: [],
+      actors: [],
+      encounter: null,
       messages: [],
       selectedTokenId: null,
+      openActorId: null,
     });
   },
 
   setTool: (tool) => set({ tool }),
+  setRightTab: (rightTab) => set({ rightTab }),
   setSelectedTokenId: (id) => set({ selectedTokenId: id }),
+  setOpenActorId: (id) => set({ openActorId: id }),
+
+  focusLocalCamera: (x, y) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    set({ pullRequest: { sceneId: scene.id, x, y, nonce: Date.now() } });
+  },
 
   sendChat: async (content, visibility = "public") => {
     const socket = get().socket;
@@ -401,6 +492,121 @@ export const useVttStore = create<VttState>((set, get) => ({
     const socket = get().socket;
     if (!socket) return;
     socket.emit("token:delete", { id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  createActor: async ({ name, kind, isTemplate = false, visibility, stats }) => {
+    const socket = get().socket;
+    if (!socket) return null;
+    return await new Promise<Actor | null>((resolve) => {
+      socket.emit("actor:create", { name, kind, isTemplate, visibility, stats }, (res) => {
+        if (!res.ok) {
+          get().showToast("error", res.error);
+          resolve(null);
+          return;
+        }
+        resolve(res.data);
+      });
+    });
+  },
+
+  updateActor: async (patch) => {
+    const socket = get().socket;
+    if (!socket) return;
+    socket.emit("actor:update", patch, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  duplicateActor: async (id, asInstance = false) => {
+    const socket = get().socket;
+    if (!socket) return null;
+    return await new Promise<Actor | null>((resolve) => {
+      socket.emit("actor:duplicate", { id, asInstance }, (res) => {
+        if (!res.ok) {
+          get().showToast("error", res.error);
+          resolve(null);
+          return;
+        }
+        resolve(res.data);
+      });
+    });
+  },
+
+  deleteActor: async (id) => {
+    const socket = get().socket;
+    if (!socket) return;
+    socket.emit("actor:delete", { id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  spawnActorToken: async (actorId, x, y, hidden = false) => {
+    const socket = get().socket;
+    const scene = get().activeScene;
+    if (!socket || !scene) return;
+    socket.emit("actor:spawnToken", { actorId, sceneId: scene.id, x, y, hidden }, (res) => {
+      if (!res.ok) {
+        get().showToast("error", res.error);
+        return;
+      }
+      get().showToast("info", `Выставлен токен: ${res.data.name}`);
+    });
+  },
+
+  startEncounter: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:start", { sceneId: scene.id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  endEncounter: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:end", { sceneId: scene.id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  nextTurn: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:nextTurn", { sceneId: scene.id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  prevTurn: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:prevTurn", { sceneId: scene.id }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  upsertEncounterEntry: async (entry) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:upsertEntry", { sceneId: scene.id, entry }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  removeEncounterEntry: async (entryId) => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:removeEntry", { sceneId: scene.id, entryId }, (res) => {
+      if (!res.ok) get().showToast("error", res.error);
+    });
+  },
+
+  rollAllInitiative: async () => {
+    const scene = get().activeScene;
+    if (!scene) return;
+    get().socket?.emit("encounter:rollInitiative", { sceneId: scene.id }, (res) => {
       if (!res.ok) get().showToast("error", res.error);
     });
   },

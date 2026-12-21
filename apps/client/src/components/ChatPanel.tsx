@@ -24,11 +24,11 @@ export function ChatPanel() {
   };
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/95">
-      <div className="flex items-center justify-between border-b border-slate-800 px-3.5 py-2.5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-          <Dices className="h-4 w-4 text-amber-400" />
-          Лог и кубики
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-slate-800 px-3.5 py-2">
+        <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
+          <Dices className="h-3.5 w-3.5 text-amber-400" />
+          Лог и броски
         </div>
         {me?.role === "dm" && (
           <button
@@ -153,6 +153,6 @@ export function ChatPanel() {
           <Send className="h-4 w-4" />
         </button>
       </form>
-    </aside>
+    </div>
   );
 }

@@ -2,8 +2,9 @@ import { useVttStore } from "./store";
 import { LoginScreen } from "./components/LoginScreen";
 import { SceneSidebar } from "./components/SceneSidebar";
 import { VttCanvas } from "./components/VttCanvas";
-import { ChatPanel } from "./components/ChatPanel";
+import { RightPanel } from "./components/RightPanel";
 import { TokenInspector } from "./components/TokenInspector";
+import { CharacterSheetModal } from "./components/CharacterSheetModal";
 
 export function App() {
   const me = useVttStore((s) => s.me);
@@ -33,7 +34,8 @@ export function App() {
           </div>
         )}
       </main>
-      <ChatPanel />
+      <RightPanel />
+      <CharacterSheetModal />
     </div>
   );
 }

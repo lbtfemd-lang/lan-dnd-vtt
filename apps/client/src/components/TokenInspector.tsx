@@ -1,14 +1,35 @@
 import { useState } from "react";
-import { Eye, EyeOff, Trash2, X } from "lucide-react";
+import { BookOpen, Eye, EyeOff, RotateCcw, Swords, Trash2, X } from "lucide-react";
+import { DND_CONDITIONS } from "@vtt/shared";
 import { useVttStore } from "../store";
 
 export function TokenInspector() {
-  const { me, tokens, selectedTokenId, setSelectedTokenId, updateToken, damageToken, deleteToken } =
-    useVttStore();
+  const {
+    me,
+    activeScene,
+    tokens,
+    actors,
+    encounter,
+    selectedTokenId,
+    setSelectedTokenId,
+    setOpenActorId,
+    setRightTab,
+    updateToken,
+    damageToken,
+    deleteToken,
+    upsertEncounterEntry,
+  } = useVttStore();
   const [deltaInput, setDeltaInput] = useState("");
 
   const token = tokens.find((t) => t.id === selectedTokenId);
-  if (!token || me?.role !== "dm") return null;
+  if (!token) return null;
+
+  const isDm = me?.role === "dm";
+  const linkedActor = token.actorId ? actors.find((a) => a.id === token.actorId) : null;
+  const inCombat = encounter?.entries.some((e) => e.tokenId === token.id) ?? false;
+
+  // Players only see inspector if they have a linked sheet or movement counter to inspect
+  if (!isDm && !linkedActor) return null;
 
   const applyCustomDelta = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -18,8 +39,35 @@ export function TokenInspector() {
     await damageToken(token.id, val);
   };
 
+  const toggleCondition = (condId: string) => {
+    const exists = token.conditions.includes(condId);
+    const next = exists
+      ? token.conditions.filter((c) => c !== condId)
+      : [...token.conditions, condId];
+    void updateToken({ id: token.id, conditions: next });
+  };
+
+  const handleAddToCombat = async () => {
+    await upsertEncounterEntry({
+      id: `enc_${token.id}`,
+      tokenId: token.id,
+      actorId: token.actorId,
+      name: token.name,
+      initiative: 0,
+      tieBreaker: 0,
+      groupKey: null,
+      hidden: token.hidden,
+      defeated: false,
+    });
+    setRightTab("combat");
+  };
+
+  const moveDist = activeScene
+    ? Number((token.moveUsedCells * activeScene.cellDistance).toFixed(1))
+    : 0;
+
   return (
-    <div className="absolute top-3 left-3 z-20 w-64 rounded-2xl border border-slate-700/80 bg-slate-900/95 p-3 shadow-2xl backdrop-blur space-y-2.5">
+    <div className="absolute top-3 left-3 z-20 w-72 rounded-2xl border border-slate-700/80 bg-slate-900/95 p-3 shadow-2xl backdrop-blur space-y-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span
@@ -37,68 +85,140 @@ export function TokenInspector() {
         </button>
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-xs text-slate-300">
-          <span>HP</span>
-          <span className="font-mono font-semibold">
-            {token.hpCurrent ?? "—"} / {token.hpMax ?? "—"}
-          </span>
-        </div>
-        <div className="grid grid-cols-4 gap-1">
-          {[-5, -1, 1, 5].map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => void damageToken(token.id, d)}
-              className={`rounded-lg py-1 text-xs font-semibold transition ${
-                d < 0
-                  ? "bg-red-500/15 text-red-300 hover:bg-red-500/25 border border-red-500/30"
-                  : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/30"
-              }`}
-            >
-              {d > 0 ? `+${d}` : d}
-            </button>
-          ))}
-        </div>
-        <form onSubmit={applyCustomDelta} className="flex gap-1">
-          <input
-            type="text"
-            value={deltaInput}
-            onChange={(e) => setDeltaInput(e.target.value)}
-            placeholder="-12 или +8"
-            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
-          />
+      {/* Quick actions: sheet / combat */}
+      <div className="flex gap-1.5">
+        {linkedActor && (
           <button
-            type="submit"
-            className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 text-xs text-slate-200 hover:bg-slate-700"
+            type="button"
+            onClick={() => setOpenActorId(linkedActor.id)}
+            className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 py-1 text-xs font-medium text-sky-300 hover:bg-sky-500/25"
           >
-            OK
+            <BookOpen className="h-3.5 w-3.5" />
+            Лист
           </button>
-        </form>
+        )}
+        {isDm && !inCombat && (
+          <button
+            type="button"
+            onClick={() => void handleAddToCombat()}
+            className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25"
+          >
+            <Swords className="h-3.5 w-3.5" />
+            В бой
+          </button>
+        )}
       </div>
 
-      <div className="flex gap-1.5 pt-1 border-t border-slate-800">
-        <button
-          type="button"
-          onClick={() => void updateToken({ id: token.id, hidden: !token.hidden })}
-          className={`flex flex-1 items-center justify-center gap-1 rounded-lg border py-1.5 text-xs transition ${
-            token.hidden
-              ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
-              : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
-          }`}
-        >
-          {token.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-          {token.hidden ? "Показать" : "Скрыть"}
-        </button>
-        <button
-          type="button"
-          onClick={() => void deleteToken(token.id)}
-          className="flex items-center justify-center rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-red-300 hover:bg-red-500/20"
-          title="Удалить токен"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      {isDm && (
+        <>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span>HP</span>
+              <span className="font-mono font-semibold">
+                {token.hpCurrent ?? "—"} / {token.hpMax ?? "—"}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {[-5, -1, 1, 5].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => void damageToken(token.id, d)}
+                  className={`rounded-lg py-1 text-xs font-semibold transition ${
+                    d < 0
+                      ? "bg-red-500/15 text-red-300 hover:bg-red-500/25 border border-red-500/30"
+                      : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/30"
+                  }`}
+                >
+                  {d > 0 ? `+${d}` : d}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={applyCustomDelta} className="flex gap-1">
+              <input
+                type="text"
+                value={deltaInput}
+                onChange={(e) => setDeltaInput(e.target.value)}
+                placeholder="-12 или +8"
+                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 text-xs text-slate-200 hover:bg-slate-700"
+              >
+                OK
+              </button>
+            </form>
+          </div>
+
+          {encounter?.active && (
+            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5 text-xs">
+              <span className="text-slate-400">
+                Пройдено: <span className="font-mono text-amber-300">{moveDist} {activeScene?.gridUnit}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void updateToken({ id: token.id, moveUsedCells: 0 })}
+                className="text-slate-400 hover:text-slate-100"
+                title="Сбросить дистанцию"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Conditions grid */}
+          <div className="space-y-1">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Состояния
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {DND_CONDITIONS.map((c) => {
+                const active = token.conditions.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => toggleCondition(c.id)}
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                      active
+                        ? "text-slate-950 border-white/60"
+                        : "border-slate-800 bg-slate-950/60 text-slate-400 hover:text-slate-200"
+                    }`}
+                    style={active ? { backgroundColor: c.color } : undefined}
+                    title={c.label}
+                  >
+                    {c.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex gap-1.5 pt-1 border-t border-slate-800">
+            <button
+              type="button"
+              onClick={() => void updateToken({ id: token.id, hidden: !token.hidden })}
+              className={`flex flex-1 items-center justify-center gap-1 rounded-lg border py-1.5 text-xs transition ${
+                token.hidden
+                  ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                  : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+              }`}
+            >
+              {token.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              {token.hidden ? "Показать" : "Скрыть"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void deleteToken(token.id)}
+              className="flex items-center justify-center rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-red-300 hover:bg-red-500/20"
+              title="Удалить токен"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

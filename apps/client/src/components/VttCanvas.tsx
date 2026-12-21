@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
-import { measureDistanceUnits, snapPointToGrid, type Token } from "@vtt/shared";
+import { DND_CONDITIONS, measureDistanceUnits, snapPointToGrid, type Token } from "@vtt/shared";
 import { useVttStore } from "../store";
 
 const STATUS_COLORS: Record<string, number> = {
@@ -31,10 +31,14 @@ export function VttCanvas() {
 
   const activeScene = useVttStore((s) => s.activeScene);
   const tokens = useVttStore((s) => s.tokens);
+  const encounter = useVttStore((s) => s.encounter);
   const previewPositions = useVttStore((s) => s.previewPositions);
   const selectedTokenId = useVttStore((s) => s.selectedTokenId);
   const tool = useVttStore((s) => s.tool);
   const pullRequest = useVttStore((s) => s.pullRequest);
+
+  const activeTurnTokenId =
+    encounter?.active ? (encounter.entries[encounter.turnIndex]?.tokenId ?? null) : null;
 
   const getWorldPoint = (clientX: number, clientY: number) => {
     const el = containerRef.current;
@@ -99,18 +103,53 @@ export function VttCanvas() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      const state = useVttStore.getState();
+
+      // Shift+Space advances combat turn for DM
+      if (e.code === "Space" && e.shiftKey && state.me?.role === "dm" && state.encounter?.active) {
+        e.preventDefault();
+        void state.nextTurn();
+        return;
+      }
+
       if (e.code === "Space") {
         spaceHeld = true;
       } else if (e.key === "Escape") {
         clearRuler();
-        useVttStore.getState().setTool("select");
+        state.setTool("select");
       } else if (e.key.toLowerCase() === "m") {
-        useVttStore.getState().setTool("ruler");
+        state.setTool("ruler");
       } else if (e.key.toLowerCase() === "v") {
-        useVttStore.getState().setTool("select");
+        state.setTool("select");
       } else if (e.key.toLowerCase() === "p") {
-        useVttStore.getState().setTool("ping");
+        state.setTool("ping");
+      } else if (state.selectedTokenId && state.activeScene && !state.openActorId) {
+        // WASD / Arrow keys move selected token by 1 grid cell
+        let dx = 0;
+        let dy = 0;
+        const k = e.key.toLowerCase();
+        if (k === "w" || e.key === "ArrowUp") dy = -1;
+        else if (k === "s" || e.key === "ArrowDown") dy = 1;
+        else if (k === "a" || e.key === "ArrowLeft") dx = -1;
+        else if (k === "d" || e.key === "ArrowRight") dx = 1;
+        if (dx !== 0 || dy !== 0) {
+          e.preventDefault();
+          const tok = state.tokens.find((t) => t.id === state.selectedTokenId);
+          if (!tok) return;
+          void state.moveToken(
+            tok.id,
+            tok.x + dx * state.activeScene.gridSize,
+            tok.y + dy * state.activeScene.gridSize,
+            true
+          );
+        }
       }
     };
 
@@ -458,11 +497,20 @@ export function VttCanvas() {
       const radius = size * 0.44;
       const baseColor = parseHexColor(t.color, 0x3b82f6);
       const isSelected = t.id === selectedTokenId;
+      const isActiveTurn = t.id === activeTurnTokenId;
+
+      // Active combat turn glow ring
+      if (isActiveTurn) {
+        const turnRing = new Graphics();
+        turnRing.circle(0, 0, radius + 11).fill({ color: 0xf59e0b, alpha: 0.22 });
+        turnRing.circle(0, 0, radius + 9).stroke({ color: 0xfbbf24, width: 3.5, alpha: 0.95 });
+        container.addChild(turnRing);
+      }
 
       // Selection ring
       if (isSelected) {
         const ring = new Graphics();
-        ring.circle(0, 0, radius + 5).stroke({ color: 0xfbbf24, width: 3 });
+        ring.circle(0, 0, radius + 5).stroke({ color: 0x38bdf8, width: 3 });
         container.addChild(ring);
       }
 
@@ -530,6 +578,44 @@ export function VttCanvas() {
         container.addChild(dot);
       }
 
+      // Condition badges around top edge
+      if (t.conditions.length > 0) {
+        t.conditions.slice(0, 4).forEach((condId, i) => {
+          const def = DND_CONDITIONS.find((c) => c.id === condId);
+          if (!def) return;
+          const bx = -radius + i * 16;
+          const by = -radius - 6;
+          const badge = new Graphics();
+          badge.roundRect(bx, by, 15, 11, 3).fill({ color: parseHexColor(def.color, 0xfbbf24) });
+          badge.roundRect(bx, by, 15, 11, 3).stroke({ color: 0x020617, width: 1 });
+          container.addChild(badge);
+          const btxt = new Text({
+            text: def.short.slice(0, 2),
+            style: { fontSize: 7, fontWeight: "bold", fill: 0x020617 },
+          });
+          btxt.anchor.set(0.5);
+          btxt.position.set(bx + 7.5, by + 5.5);
+          container.addChild(btxt);
+        });
+      }
+
+      // Movement used pill during active combat
+      if (encounter?.active && t.moveUsedCells > 0 && (isSelected || isActiveTurn)) {
+        const moveUnits = Number((t.moveUsedCells * activeScene.cellDistance).toFixed(1));
+        const mvText = new Text({
+          text: `${moveUnits} ${activeScene.gridUnit}`,
+          style: {
+            fontSize: 10,
+            fontWeight: "bold",
+            fill: 0xfde68a,
+            stroke: { color: 0x020617, width: 3 },
+          },
+        });
+        mvText.anchor.set(0.5, 1);
+        mvText.position.set(0, -radius - 10);
+        container.addChild(mvText);
+      }
+
       // Token nameplate
       const nameTag = new Text({
         text: t.hidden ? `👁 ${t.name}` : t.name,
@@ -548,7 +634,7 @@ export function VttCanvas() {
     };
 
     tokens.forEach(drawToken);
-  }, [tokens, previewPositions, selectedTokenId, activeScene]);
+  }, [tokens, previewPositions, selectedTokenId, activeScene, activeTurnTokenId, encounter?.active]);
 
   // Drag-and-drop image from Windows Explorer onto canvas => upload & create token
   const handleDrop = async (e: React.DragEvent) => {
