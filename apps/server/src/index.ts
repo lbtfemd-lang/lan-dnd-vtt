@@ -74,11 +74,17 @@ async function main() {
     await app.register(fastifyStatic, {
       root: config.clientDistDir,
       prefix: "/",
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith("index.html")) {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        }
+      },
     });
     app.setNotFoundHandler((req, reply) => {
       if (req.url.startsWith("/api/") || req.url.startsWith("/socket.io/")) {
         return reply.code(404).send({ error: "Not found" });
       }
+      reply.header("Cache-Control", "no-cache, no-store, must-revalidate");
       return reply.sendFile("index.html");
     });
   } else {
