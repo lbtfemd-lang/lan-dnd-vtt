@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { Application, Assets, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
+import { useEffect, useRef, useState } from "react";
+import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import {
   DND_CONDITIONS,
   distanceToSegment,
@@ -11,6 +11,7 @@ import {
 } from "@vtt/shared";
 import { useVttStore } from "../store";
 import { generateStarterTavernCanvas } from "../lib/starterMap";
+import { loadImageTexture } from "../lib/textures";
 import { computeVisibilityPolygon } from "../lib/visibility";
 
 const STATUS_COLORS: Record<string, number> = {
@@ -123,8 +124,8 @@ export function VttCanvas() {
   const rulerTextRef = useRef<Text | null>(null);
   const pingLayerRef = useRef<Graphics | null>(null);
   const weatherLayerRef = useRef<Graphics | null>(null);
-  const textureCacheRef = useRef<Map<string, Texture>>(new Map());
   const cameraInitializedForSceneRef = useRef<string | null>(null);
+  const [canvasReady, setCanvasReady] = useState(false);
 
   const activeScene = useVttStore((s) => s.activeScene);
   const tokens = useVttStore((s) => s.tokens);
@@ -946,6 +947,7 @@ export function VttCanvas() {
       el.addEventListener("contextmenu", onContextMenu);
       window.addEventListener("keydown", onKeyDown);
       window.addEventListener("keyup", onKeyUp);
+      setCanvasReady(true);
     })();
 
     return () => {
@@ -997,10 +999,12 @@ export function VttCanvas() {
     const gridLayer = gridLayerRef.current;
     const world = worldRef.current;
     const el = containerRef.current;
-    if (!bgLayer || !gridLayer || !activeScene) return;
+    if (!canvasReady || !bgLayer || !gridLayer || !activeScene) return;
 
     bgLayer.removeChildren();
     gridLayer.clear();
+
+    let cancelled = false;
 
     if (activeScene.backgroundUrl) {
       const frame = new Graphics();
@@ -1024,20 +1028,22 @@ export function VttCanvas() {
         sprite.height = activeScene.height;
         bgLayer.addChild(sprite);
       } else {
-        const loadBg = async () => {
-          let tex = textureCacheRef.current.get(url);
-          if (!tex) {
-            tex = await Assets.load<Texture>(url);
-            textureCacheRef.current.set(url, tex);
-          }
-          if (bgLayerRef.current && useVttStore.getState().activeScene?.backgroundUrl === url) {
+        void loadImageTexture(url)
+          .then((tex) => {
+            if (cancelled || !bgLayerRef.current) return;
+            if (useVttStore.getState().activeScene?.backgroundUrl !== url) return;
+            bgLayerRef.current.removeChildren();
             const sprite = new Sprite(tex);
             sprite.width = activeScene.width;
             sprite.height = activeScene.height;
             bgLayerRef.current.addChild(sprite);
-          }
-        };
-        void loadBg();
+          })
+          .catch((err) => {
+            if (!cancelled) {
+              console.error(err);
+              useVttStore.getState().showToast("error", "Не удалось загрузить изображение карты");
+            }
+          });
       }
     } else {
       // Beautiful procedural starter tavern battlemap when no image is uploaded
@@ -1078,22 +1084,26 @@ export function VttCanvas() {
     }
 
     renderFogAndLighting();
-  }, [activeScene]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScene, canvasReady]);
 
   // Render drawings & spell templates
   useEffect(() => {
     const g = drawingLayerRef.current;
-    if (!g) return;
+    if (!canvasReady || !g) return;
     g.clear();
     for (const d of drawings) {
       drawShape(g, d.kind, d.data, parseHexColor(d.color, 0xf97316), d.fillAlpha);
     }
-  }, [drawings]);
+  }, [drawings, canvasReady]);
 
   // Render walls & interactive doors
   useEffect(() => {
     const g = wallLayerRef.current;
-    if (!g) return;
+    if (!canvasReady || !g) return;
     g.clear();
     const isDm = useVttStore.getState().me?.role === "dm";
     for (const w of walls) {
@@ -1122,12 +1132,12 @@ export function VttCanvas() {
       }
     }
     renderFogAndLighting();
-  }, [walls, activeScene?.lightingEnabled]);
+  }, [walls, activeScene?.lightingEnabled, canvasReady]);
 
   // Render tokens
   useEffect(() => {
     const tokenLayer = tokenLayerRef.current;
-    if (!tokenLayer || !activeScene) return;
+    if (!canvasReady || !tokenLayer || !activeScene) return;
     tokenLayer.removeChildren();
 
     const drawToken = (t: Token) => {
@@ -1172,25 +1182,19 @@ export function VttCanvas() {
 
       if (t.imageUrl) {
         const url = t.imageUrl;
-        const applySprite = (tex: Texture) => {
-          const sprite = new Sprite(tex);
-          sprite.anchor.set(0.5);
-          const scale = Math.max((radius * 2) / tex.width, (radius * 2) / tex.height);
-          sprite.scale.set(scale);
-          const mask = new Graphics();
-          mask.circle(0, 0, radius - 2).fill({ color: 0xffffff });
-          sprite.mask = mask;
-          container.addChild(mask, sprite);
-        };
-        const cached = textureCacheRef.current.get(url);
-        if (cached) {
-          applySprite(cached);
-        } else {
-          void Assets.load<Texture>(url).then((tex) => {
-            textureCacheRef.current.set(url, tex);
-            applySprite(tex);
-          });
-        }
+        void loadImageTexture(url)
+          .then((tex) => {
+            if (container.destroyed) return;
+            const sprite = new Sprite(tex);
+            sprite.anchor.set(0.5);
+            const scale = Math.max((radius * 2) / tex.width, (radius * 2) / tex.height);
+            sprite.scale.set(scale);
+            const mask = new Graphics();
+            mask.circle(0, 0, radius - 2).fill({ color: 0xffffff });
+            sprite.mask = mask;
+            container.addChild(mask, sprite);
+          })
+          .catch(() => {});
       } else {
         const txt = new Text({
           text: t.name.slice(0, 2).toUpperCase(),
@@ -1274,7 +1278,7 @@ export function VttCanvas() {
 
     tokens.forEach(drawToken);
     renderFogAndLighting();
-  }, [tokens, previewPositions, selectedTokenId, activeScene, activeTurnTokenId, encounter?.active]);
+  }, [tokens, previewPositions, selectedTokenId, activeScene, activeTurnTokenId, encounter?.active, canvasReady]);
 
   // Re-render fog when manual strokes change
   useEffect(() => {
