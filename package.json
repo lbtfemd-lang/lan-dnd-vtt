@@ -1,0 +1,22 @@
+{
+  "name": "lan-dnd-vtt",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LAN desktop-first D&D Virtual Tabletop (TypeScript / Node.js / PixiJS v8 / SQLite)",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @vtt/server --filter @vtt/client dev",
+    "dev:server": "pnpm --filter @vtt/server dev",
+    "dev:client": "pnpm --filter @vtt/client dev",
+    "build": "pnpm --filter @vtt/shared build && pnpm --filter @vtt/server build && pnpm --filter @vtt/client build",
+    "typecheck": "pnpm -r typecheck",
+    "start": "pnpm --filter @vtt/server start",
+    "clean": "pnpm -r clean"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3"
+  }
+}

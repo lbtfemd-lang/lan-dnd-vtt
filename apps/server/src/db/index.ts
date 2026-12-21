@@ -1,0 +1,327 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { eq } from "drizzle-orm";
+import { nanoid } from "nanoid";
+import { config } from "../env.js";
+import * as schema from "./schema.js";
+
+fs.mkdirSync(config.dataDir, { recursive: true });
+fs.mkdirSync(config.uploadsDir, { recursive: true });
+
+export const sqlite: Database.Database = new Database(config.dbPath);
+sqlite.pragma("journal_mode = WAL");
+sqlite.pragma("foreign_keys = ON");
+
+export const db = drizzle(sqlite, { schema });
+
+export function hashSecret(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+export function initDatabase(): { campaignId: string } {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS campaigns (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      system TEXT NOT NULL DEFAULT 'dnd5e',
+      dm_pin_hash TEXT NOT NULL,
+      active_scene_id TEXT,
+      settings_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'player',
+      color TEXT NOT NULL DEFAULT '#4f8cff',
+      avatar_asset_id TEXT,
+      active_scene_id TEXT,
+      session_token_hash TEXT,
+      last_seen_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS assets (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      original_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      thumb_path TEXT,
+      width INTEGER,
+      height INTEGER,
+      size_bytes INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      UNIQUE(campaign_id, hash)
+    );
+
+    CREATE TABLE IF NOT EXISTS scenes (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      background_asset_id TEXT,
+      width INTEGER NOT NULL DEFAULT 2100,
+      height INTEGER NOT NULL DEFAULT 1400,
+      grid_size REAL NOT NULL DEFAULT 70,
+      grid_offset_x REAL NOT NULL DEFAULT 0,
+      grid_offset_y REAL NOT NULL DEFAULT 0,
+      grid_color TEXT NOT NULL DEFAULT '#ffffff',
+      grid_opacity REAL NOT NULL DEFAULT 0.2,
+      cell_distance REAL NOT NULL DEFAULT 5,
+      grid_unit TEXT NOT NULL DEFAULT 'ft',
+      fog_enabled INTEGER NOT NULL DEFAULT 0,
+      lighting_enabled INTEGER NOT NULL DEFAULT 0,
+      global_light INTEGER NOT NULL DEFAULT 1,
+      ambient_color TEXT NOT NULL DEFAULT '#0b0f1a',
+      ambient_darkness REAL NOT NULL DEFAULT 0.65,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS actors (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'pc',
+      is_template INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL,
+      owner_user_id TEXT,
+      default_token_asset_id TEXT,
+      visibility TEXT NOT NULL DEFAULT 'public',
+      stats_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tokens (
+      id TEXT PRIMARY KEY,
+      scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      actor_id TEXT,
+      layer TEXT NOT NULL DEFAULT 'tokens',
+      name TEXT NOT NULL,
+      asset_id TEXT,
+      color TEXT NOT NULL DEFAULT '#4f8cff',
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      width_cells REAL NOT NULL DEFAULT 1,
+      height_cells REAL NOT NULL DEFAULT 1,
+      rotation REAL NOT NULL DEFAULT 0,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      locked INTEGER NOT NULL DEFAULT 0,
+      link_actor_hp INTEGER NOT NULL DEFAULT 0,
+      hp_current INTEGER,
+      hp_max INTEGER,
+      hp_temp INTEGER,
+      conditions_json TEXT NOT NULL DEFAULT '[]',
+      vision_range REAL NOT NULL DEFAULT 0,
+      darkvision_range REAL NOT NULL DEFAULT 0,
+      light_bright_range REAL NOT NULL DEFAULT 0,
+      light_dim_range REAL NOT NULL DEFAULT 0,
+      light_color TEXT NOT NULL DEFAULT '#ffd28a',
+      move_used_cells REAL NOT NULL DEFAULT 0,
+      bar_mode TEXT NOT NULL DEFAULT 'public_bar',
+      controlled_by_user_ids_json TEXT NOT NULL DEFAULT '[]',
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS walls (
+      id TEXT PRIMARY KEY,
+      scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      x1 REAL NOT NULL,
+      y1 REAL NOT NULL,
+      x2 REAL NOT NULL,
+      y2 REAL NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'wall',
+      door_state TEXT,
+      blocks_light INTEGER NOT NULL DEFAULT 1,
+      blocks_sight INTEGER NOT NULL DEFAULT 1,
+      blocks_movement INTEGER NOT NULL DEFAULT 1
+    );
+
+    CREATE TABLE IF NOT EXISTS drawings (
+      id TEXT PRIMARY KEY,
+      scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      author_user_id TEXT NOT NULL,
+      layer TEXT NOT NULL DEFAULT 'drawings',
+      kind TEXT NOT NULL,
+      data_json TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#fbbf24',
+      fill_alpha REAL NOT NULL DEFAULT 0.25,
+      hidden INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS encounters (
+      id TEXT PRIMARY KEY,
+      scene_id TEXT NOT NULL UNIQUE REFERENCES scenes(id) ON DELETE CASCADE,
+      active INTEGER NOT NULL DEFAULT 0,
+      round INTEGER NOT NULL DEFAULT 1,
+      turn_index INTEGER NOT NULL DEFAULT 0,
+      entries_json TEXT NOT NULL DEFAULT '[]'
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+      author_user_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'public',
+      recipient_user_id TEXT,
+      content TEXT NOT NULL,
+      roll_data_json TEXT,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS fog_explored (
+      scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      mask_json TEXT NOT NULL DEFAULT '[]',
+      PRIMARY KEY (scene_id, user_id)
+    );
+  `);
+
+  const existing = db.select().from(schema.campaigns).limit(1).get();
+  if (existing) {
+    // Keep DM PIN synced with env override if explicitly set
+    if (process.env.DM_PIN) {
+      db.update(schema.campaigns)
+        .set({ dmPinHash: hashSecret(config.dmPin) })
+        .where(eq(schema.campaigns.id, existing.id))
+        .run();
+    }
+    return { campaignId: existing.id };
+  }
+
+  const now = Date.now();
+  const campaignId = nanoid(10);
+  const sceneId = nanoid(10);
+
+  db.insert(schema.campaigns)
+    .values({
+      id: campaignId,
+      name: "Локальная кампания D&D",
+      system: "dnd5e",
+      dmPinHash: hashSecret(config.dmPin),
+      activeSceneId: sceneId,
+      settingsJson: JSON.stringify({
+        diagonalRule: "5-5-5",
+        playersCanOpenUnlockedDoors: true,
+        defaultEnemyBarMode: "public_bar",
+        snapToGrid: true,
+      }),
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+
+  db.insert(schema.scenes)
+    .values({
+      id: sceneId,
+      campaignId,
+      name: "Таверна (стартовая сетка)",
+      sortOrder: 0,
+      backgroundAssetId: null,
+      width: 2100,
+      height: 1400,
+      gridSize: 70,
+      gridOffsetX: 0,
+      gridOffsetY: 0,
+      gridColor: "#cbd5e1",
+      gridOpacity: 0.22,
+      cellDistance: 5,
+      gridUnit: "ft",
+      fogEnabled: false,
+      lightingEnabled: false,
+      globalLight: true,
+      ambientColor: "#0b0f1a",
+      ambientDarkness: 0.65,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .run();
+
+  // Seed a couple of starter tokens so the map feels alive immediately
+  const starterTokens = [
+    {
+      name: "Воин",
+      color: "#3b82f6",
+      x: 525,
+      y: 665,
+      hpCurrent: 34,
+      hpMax: 34,
+      hidden: false,
+      barMode: "public_exact",
+    },
+    {
+      name: "Маг",
+      color: "#a855f7",
+      x: 455,
+      y: 735,
+      hpCurrent: 22,
+      hpMax: 22,
+      hidden: false,
+      barMode: "public_exact",
+    },
+    {
+      name: "Гоблин 1",
+      color: "#22c55e",
+      x: 945,
+      y: 595,
+      hpCurrent: 7,
+      hpMax: 7,
+      hidden: false,
+      barMode: "public_bar",
+    },
+    {
+      name: "Засада (скрыто)",
+      color: "#ef4444",
+      x: 1085,
+      y: 735,
+      hpCurrent: 18,
+      hpMax: 18,
+      hidden: true,
+      barMode: "public_bar",
+    },
+  ];
+
+  for (const t of starterTokens) {
+    db.insert(schema.tokens)
+      .values({
+        id: nanoid(10),
+        sceneId,
+        layer: "tokens",
+        name: t.name,
+        color: t.color,
+        x: t.x,
+        y: t.y,
+        widthCells: 1,
+        heightCells: 1,
+        rotation: 0,
+        hidden: t.hidden,
+        locked: false,
+        linkActorHp: false,
+        hpCurrent: t.hpCurrent,
+        hpMax: t.hpMax,
+        hpTemp: 0,
+        conditionsJson: "[]",
+        visionRange: 0,
+        darkvisionRange: 0,
+        lightBrightRange: 0,
+        lightDimRange: 0,
+        lightColor: "#ffd28a",
+        moveUsedCells: 0,
+        barMode: t.barMode,
+        controlledByUserIdsJson: "[]",
+        createdAt: now,
+      })
+      .run();
+  }
+
+  return { campaignId };
+}

@@ -1,0 +1,243 @@
+import { z } from "zod";
+import {
+  BarModeSchema,
+  CampaignPublicSchema,
+  ChatMessageSchema,
+  ChatVisibilitySchema,
+  DrawingSchema,
+  EncounterSchema,
+  GridUnitSchema,
+  SceneSchema,
+  TokenLayerSchema,
+  TokenSchema,
+  UserPublicSchema,
+  UserRoleSchema,
+  WallSchema,
+  type CampaignPublic,
+  type ChatMessage,
+  type Drawing,
+  type Encounter,
+  type Scene,
+  type Token,
+  type UserPublic,
+  type Wall,
+} from "./schemas.js";
+
+export type AckResponse<T = undefined> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+export const AuthJoinPayloadSchema = z.object({
+  name: z.string().trim().min(1).max(32),
+  role: UserRoleSchema.default("player"),
+  pin: z.string().optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  sessionToken: z.string().optional(),
+});
+export type AuthJoinPayload = z.infer<typeof AuthJoinPayloadSchema>;
+
+export const SceneCreatePayloadSchema = z.object({
+  name: z.string().trim().min(1).max(64),
+  backgroundAssetId: z.string().nullable().optional(),
+  width: z.number().positive().max(16384).default(2100),
+  height: z.number().positive().max(16384).default(1400),
+  gridSize: z.number().min(16).max(512).default(70),
+  cellDistance: z.number().positive().default(5),
+  gridUnit: GridUnitSchema.default("ft"),
+});
+
+export const SceneUpdatePayloadSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(64).optional(),
+  backgroundAssetId: z.string().nullable().optional(),
+  width: z.number().positive().max(16384).optional(),
+  height: z.number().positive().max(16384).optional(),
+  gridSize: z.number().min(16).max(512).optional(),
+  gridOffsetX: z.number().optional(),
+  gridOffsetY: z.number().optional(),
+  gridColor: z.string().optional(),
+  gridOpacity: z.number().min(0).max(1).optional(),
+  cellDistance: z.number().positive().optional(),
+  gridUnit: GridUnitSchema.optional(),
+  fogEnabled: z.boolean().optional(),
+  lightingEnabled: z.boolean().optional(),
+  globalLight: z.boolean().optional(),
+  ambientColor: z.string().optional(),
+  ambientDarkness: z.number().min(0).max(1).optional(),
+});
+
+export const TokenCreatePayloadSchema = z.object({
+  sceneId: z.string(),
+  name: z.string().trim().min(1).max(64),
+  assetId: z.string().nullable().optional(),
+  layer: TokenLayerSchema.default("tokens"),
+  color: z.string().default("#4f8cff"),
+  x: z.number(),
+  y: z.number(),
+  widthCells: z.number().min(0.5).max(8).default(1),
+  heightCells: z.number().min(0.5).max(8).default(1),
+  hidden: z.boolean().default(false),
+  hpCurrent: z.number().int().nullable().optional(),
+  hpMax: z.number().int().nullable().optional(),
+  barMode: BarModeSchema.optional(),
+  controlledByUserIds: z.array(z.string()).default([]),
+});
+
+export const TokenMovePayloadSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+  snap: z.boolean().default(true),
+});
+
+export const TokenPreviewMovePayloadSchema = z.object({
+  id: z.string(),
+  x: z.number(),
+  y: z.number(),
+});
+
+export const TokenUpdatePayloadSchema = z.object({
+  id: z.string(),
+  name: z.string().trim().min(1).max(64).optional(),
+  layer: TokenLayerSchema.optional(),
+  color: z.string().optional(),
+  hidden: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  rotation: z.number().optional(),
+  widthCells: z.number().min(0.5).max(8).optional(),
+  heightCells: z.number().min(0.5).max(8).optional(),
+  hpCurrent: z.number().int().nullable().optional(),
+  hpMax: z.number().int().nullable().optional(),
+  hpTemp: z.number().int().nullable().optional(),
+  conditions: z.array(z.string()).optional(),
+  barMode: BarModeSchema.optional(),
+  controlledByUserIds: z.array(z.string()).optional(),
+});
+
+export const TokenDamagePayloadSchema = z.object({
+  id: z.string(),
+  delta: z.number().int(), // negative = damage, positive = heal
+});
+
+export const ChatSendPayloadSchema = z.object({
+  content: z.string().trim().min(1).max(2000),
+  visibility: ChatVisibilitySchema.default("public"),
+  recipientUserId: z.string().nullable().optional(),
+});
+
+export const DiceRollPayloadSchema = z.object({
+  formula: z.string().trim().min(1).max(200),
+  label: z.string().max(100).optional(),
+  visibility: ChatVisibilitySchema.default("public"),
+  recipientUserId: z.string().nullable().optional(),
+});
+
+export const CameraPingPayloadSchema = z.object({
+  sceneId: z.string(),
+  x: z.number(),
+  y: z.number(),
+});
+
+export const SessionSnapshotSchema = z.object({
+  me: UserPublicSchema,
+  sessionToken: z.string(),
+  campaign: CampaignPublicSchema,
+  users: z.array(UserPublicSchema),
+  scenes: z.array(SceneSchema),
+  activeScene: SceneSchema.nullable(),
+  tokens: z.array(TokenSchema),
+  walls: z.array(WallSchema),
+  drawings: z.array(DrawingSchema),
+  encounter: EncounterSchema.nullable(),
+  messages: z.array(ChatMessageSchema),
+});
+export type SessionSnapshot = {
+  me: UserPublic;
+  sessionToken: string;
+  campaign: CampaignPublic;
+  users: UserPublic[];
+  scenes: Scene[];
+  activeScene: Scene | null;
+  tokens: Token[];
+  walls: Wall[];
+  drawings: Drawing[];
+  encounter: Encounter | null;
+  messages: ChatMessage[];
+};
+
+export interface ClientToServerEvents {
+  "auth:join": (
+    payload: AuthJoinPayload,
+    ack: (res: AckResponse<SessionSnapshot>) => void
+  ) => void;
+  "scene:create": (
+    payload: z.infer<typeof SceneCreatePayloadSchema>,
+    ack: (res: AckResponse<Scene>) => void
+  ) => void;
+  "scene:update": (
+    payload: z.infer<typeof SceneUpdatePayloadSchema>,
+    ack: (res: AckResponse<Scene>) => void
+  ) => void;
+  "scene:setActive": (
+    payload: { sceneId: string; userIds?: string[] },
+    ack: (res: AckResponse<{ sceneId: string }>) => void
+  ) => void;
+  "token:create": (
+    payload: z.infer<typeof TokenCreatePayloadSchema>,
+    ack: (res: AckResponse<Token>) => void
+  ) => void;
+  "token:previewMove": (payload: z.infer<typeof TokenPreviewMovePayloadSchema>) => void;
+  "token:move": (
+    payload: z.infer<typeof TokenMovePayloadSchema>,
+    ack: (res: AckResponse<Token>) => void
+  ) => void;
+  "token:update": (
+    payload: z.infer<typeof TokenUpdatePayloadSchema>,
+    ack: (res: AckResponse<Token>) => void
+  ) => void;
+  "token:damage": (
+    payload: z.infer<typeof TokenDamagePayloadSchema>,
+    ack: (res: AckResponse<Token>) => void
+  ) => void;
+  "token:delete": (
+    payload: { id: string },
+    ack: (res: AckResponse<{ id: string }>) => void
+  ) => void;
+  "chat:send": (
+    payload: z.infer<typeof ChatSendPayloadSchema>,
+    ack: (res: AckResponse<ChatMessage>) => void
+  ) => void;
+  "dice:roll": (
+    payload: z.infer<typeof DiceRollPayloadSchema>,
+    ack: (res: AckResponse<ChatMessage>) => void
+  ) => void;
+  "camera:ping": (payload: z.infer<typeof CameraPingPayloadSchema>) => void;
+  "camera:pull": (payload: z.infer<typeof CameraPingPayloadSchema>) => void;
+}
+
+export interface ServerToClientEvents {
+  "users:updated": (users: UserPublic[]) => void;
+  "scene:listUpdated": (scenes: Scene[]) => void;
+  "scene:updated": (scene: Scene) => void;
+  "scene:switched": (payload: {
+    scene: Scene;
+    tokens: Token[];
+    walls: Wall[];
+    drawings: Drawing[];
+    encounter: Encounter | null;
+  }) => void;
+  "token:created": (token: Token) => void;
+  "token:previewMoved": (payload: { id: string; x: number; y: number; userId: string }) => void;
+  "token:updated": (token: Token) => void;
+  "token:deleted": (payload: { id: string }) => void;
+  "wall:upserted": (wall: Wall) => void;
+  "wall:deleted": (payload: { id: string }) => void;
+  "drawing:created": (drawing: Drawing) => void;
+  "drawing:deleted": (payload: { id: string }) => void;
+  "encounter:updated": (encounter: Encounter | null) => void;
+  "chat:message": (message: ChatMessage) => void;
+  "camera:pinged": (payload: { sceneId: string; x: number; y: number; color: string; name: string }) => void;
+  "camera:pulled": (payload: { sceneId: string; x: number; y: number }) => void;
+  "toast:error": (message: string) => void;
+  "toast:info": (message: string) => void;
+}

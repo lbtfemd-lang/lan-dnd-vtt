@@ -1,0 +1,104 @@
+import { useState } from "react";
+import { Eye, EyeOff, Trash2, X } from "lucide-react";
+import { useVttStore } from "../store";
+
+export function TokenInspector() {
+  const { me, tokens, selectedTokenId, setSelectedTokenId, updateToken, damageToken, deleteToken } =
+    useVttStore();
+  const [deltaInput, setDeltaInput] = useState("");
+
+  const token = tokens.find((t) => t.id === selectedTokenId);
+  if (!token || me?.role !== "dm") return null;
+
+  const applyCustomDelta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Number.parseInt(deltaInput, 10);
+    if (Number.isNaN(val) || val === 0) return;
+    setDeltaInput("");
+    await damageToken(token.id, val);
+  };
+
+  return (
+    <div className="absolute top-3 left-3 z-20 w-64 rounded-2xl border border-slate-700/80 bg-slate-900/95 p-3 shadow-2xl backdrop-blur space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className="h-3.5 w-3.5 rounded-full shrink-0 border border-white/40"
+            style={{ backgroundColor: token.color }}
+          />
+          <span className="text-sm font-semibold text-slate-100 truncate">{token.name}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setSelectedTokenId(null)}
+          className="text-slate-400 hover:text-slate-100"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-xs text-slate-300">
+          <span>HP</span>
+          <span className="font-mono font-semibold">
+            {token.hpCurrent ?? "—"} / {token.hpMax ?? "—"}
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          {[-5, -1, 1, 5].map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => void damageToken(token.id, d)}
+              className={`rounded-lg py-1 text-xs font-semibold transition ${
+                d < 0
+                  ? "bg-red-500/15 text-red-300 hover:bg-red-500/25 border border-red-500/30"
+                  : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/30"
+              }`}
+            >
+              {d > 0 ? `+${d}` : d}
+            </button>
+          ))}
+        </div>
+        <form onSubmit={applyCustomDelta} className="flex gap-1">
+          <input
+            type="text"
+            value={deltaInput}
+            onChange={(e) => setDeltaInput(e.target.value)}
+            placeholder="-12 или +8"
+            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 text-xs text-slate-200 hover:bg-slate-700"
+          >
+            OK
+          </button>
+        </form>
+      </div>
+
+      <div className="flex gap-1.5 pt-1 border-t border-slate-800">
+        <button
+          type="button"
+          onClick={() => void updateToken({ id: token.id, hidden: !token.hidden })}
+          className={`flex flex-1 items-center justify-center gap-1 rounded-lg border py-1.5 text-xs transition ${
+            token.hidden
+              ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+              : "border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700"
+          }`}
+        >
+          {token.hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+          {token.hidden ? "Показать" : "Скрыть"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void deleteToken(token.id)}
+          className="flex items-center justify-center rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-red-300 hover:bg-red-500/20"
+          title="Удалить токен"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
